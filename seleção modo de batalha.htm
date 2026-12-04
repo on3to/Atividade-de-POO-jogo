@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Seleção de Modo de Batalha - Abismo de Eldrath (Esboço)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Press+Start+2P&display=swap" rel="stylesheet" />
+
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #09050c;
+      font-family: "Press Start 2P", monospace;
+    }
+
+    /* Mesmo fundo texturizado dark fantasy com padrão de espadas da tela de seleção de classes */
+    .party-bg {
+      background:
+        radial-gradient(circle at 25% 45%, rgba(168, 56, 20, 0.36) 0%, rgba(74, 21, 14, 0.55) 48%, rgba(18, 7, 12, 0.96) 100%);
+      position: relative;
+    }
+
+    .sword-pattern {
+      background-image: url("data:image/svg+xml,%3Csvg width='56' height='56' viewBox='0 0 56 56' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.05' stroke-width='2'%3E%3Cpath d='M18 38 L38 18 M33 17 L39 17 L39 23 M21 31 L25 35 M15 41 L19 37'/%3E%3C/g%3E%3C/svg%3E");
+      background-size: 56px 56px;
+    }
+
+    /* Barras superior e inferior idênticas à tela de classes */
+    .hud-bar {
+      background: linear-gradient(180deg, #160c10 0%, #0d0609 100%);
+      border-color: #361a1c;
+    }
+
+    /* Card vertical de cada Modo (Duelo, Masmorra, Raid) */
+    .mode-card {
+      background: linear-gradient(180deg, #16111a 0%, #1d1624 38%, #261d2e 78%, #15101a 100%);
+      border: 3px solid #0b070e;
+      box-shadow:
+        inset 0 2px 0 rgba(255, 255, 255, 0.08),
+        0 10px 24px rgba(0, 0, 0, 0.85);
+      transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+    }
+
+    .mode-card:hover {
+      filter: brightness(1.07);
+      transform: translateY(-2px);
+    }
+
+    .mode-card.active-mode {
+      box-shadow:
+        inset 0 2px 0 rgba(255, 212, 71, 0.38),
+        0 0 0 2px #ffd447,
+        0 14px 30px rgba(0, 0, 0, 0.92);
+      transform: translateY(-5px);
+    }
+
+    /* Aba superior estilo escudo/bandeira (M1, M2, M3) */
+    .mode-badge {
+      clip-path: polygon(50% 0%, 100% 34%, 100% 100%, 0% 100%, 0% 34%);
+      background: #140f18;
+    }
+
+    /* Base isométrica em Pixel Art para representar o terreno/cenário do modo */
+    .iso-platform-wrapper {
+      perspective: 420px;
+    }
+
+    .iso-platform {
+      width: 64px;
+      height: 64px;
+      transform: rotateX(60deg) rotateZ(45deg);
+      border: 3px solid #140b06;
+      box-shadow:
+        6px 6px 0 #26160d,
+        9px 9px 0 #0d0704,
+        0 14px 20px rgba(0, 0, 0, 0.85);
+    }
+
+    .iso-arena {
+      background:
+        repeating-linear-gradient(0deg, #3a3542 0px, #3a3542 14px, #211e26 14px, #211e26 16px),
+        repeating-linear-gradient(90deg, rgba(0,0,0,0.2) 0px, rgba(0,0,0,0.2) 14px, rgba(255,255,255,0.08) 14px, rgba(255,255,255,0.08) 16px);
+    }
+
+    .iso-crypt {
+      background:
+        repeating-linear-gradient(0deg, #33274a 0px, #33274a 14px, #1a1329 14px, #1a1329 16px),
+        repeating-linear-gradient(90deg, rgba(0,0,0,0.25) 0px, rgba(0,0,0,0.25) 14px, rgba(168,130,255,0.12) 14px, rgba(168,130,255,0.12) 16px);
+    }
+
+    .iso-ember {
+      background:
+        repeating-linear-gradient(0deg, #7a2614 0px, #7a2614 14px, #ff6a1a 14px, #ff6a1a 16px),
+        repeating-linear-gradient(90deg, rgba(0,0,0,0.25) 0px, rgba(0,0,0,0.25) 14px, rgba(255,212,71,0.25) 14px, rgba(255,212,71,0.25) 16px);
+    }
+
+    /* Balão de fala do taverneiro igual à tela de classes */
+    .speech-bubble {
+      position: relative;
+      background: #f3ead8;
+      color: #1f1410;
+      border: 3px solid #140c0a;
+      border-radius: 10px;
+      box-shadow: 0 6px 0 rgba(0, 0, 0, 0.65);
+    }
+
+    .speech-bubble::after {
+      content: "";
+      position: absolute;
+      bottom: -12px;
+      left: 34%;
+      border-width: 12px 10px 0 0;
+      border-style: solid;
+      border-color: #f3ead8 transparent transparent transparent;
+    }
+
+    .speech-bubble::before {
+      content: "";
+      position: absolute;
+      bottom: -16px;
+      left: calc(34% - 2px);
+      border-width: 15px 13px 0 0;
+      border-style: solid;
+      border-color: #140c0a transparent transparent transparent;
+    }
+
+    .pixel-btn-mini {
+      background: linear-gradient(180deg, #4b3832 0%, #332420 100%);
+      border: 2px solid #0e0808;
+      box-shadow: inset 0 2px 0 #6e534a, 0 3px 0 #090505;
+      color: #f3ead8;
+      transition: filter 0.12s ease, transform 0.1s ease;
+      cursor: pointer;
+    }
+
+    .pixel-btn-mini:hover {
+      filter: brightness(1.18);
+      transform: translateY(-1px);
+    }
+
+    .pixel-btn-mini:active {
+      transform: translateY(2px);
+    }
+
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: #120c14;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #5c3a32;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="flex items-center justify-center bg-[#060308]">
+
+  <!-- Frame responsivo 16:9 -->
+  <main class="relative w-full h-full max-w-[177.78vh] max-h-[56.25vw] flex flex-col justify-between party-bg sword-pattern overflow-hidden shadow-[0_0_70px_rgba(0,0,0,0.98)]">
+
+    <!-- =================================================================== -->
+    <!-- BARRA SUPERIOR (Espada + Título + Indicador da v0)                  -->
+    <!-- =================================================================== -->
+    <header class="hud-bar border-b-2 px-4 sm:px-7 py-2.5 sm:py-3 flex items-center justify-between z-20 shrink-0">
+      <div class="flex items-center gap-3 sm:gap-4">
+        <!-- Ícone de Espada em Pixel Art -->
+        <svg class="w-7 h-7 sm:w-9 sm:h-9 shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]" viewBox="0 0 24 24" fill="none">
+          <path d="M2 11h5v2H2v-2zm5-2h2v6H7V9zm2 1h11l2 2-2 2H9v-4z" fill="#d9dfe8"/>
+          <path d="M9 10h11l1 1H9v-1z" fill="#ffffff"/>
+          <rect x="6" y="7" width="2" height="10" fill="#8f6b32"/>
+          <rect x="1" y="10" width="2" height="4" fill="#c79c46"/>
+        </svg>
+        <div>
+          <h1 class="text-[#f4efe6] text-xs sm:text-base md:text-lg tracking-wide" style="font-family: 'Cinzel', serif; font-weight: 900;">
+            Escolha o Modo de Batalha!
+          </h1>
+          <p id="modeHeaderSubtitle" class="text-[8px] sm:text-[9px] text-[#d99b66] mt-0.5">
+            Selecione um dos 3 modos de jogo de Abismo de Eldrath (v0)
+          </p>
+        </div>
+      </div>
+
+      <!-- Indicador rápido de atalho -->
+      <div class="hidden sm:flex items-center gap-2">
+        <span class="px-2.5 py-1.5 bg-[#1b121c] border border-[#4a282c] text-[8px] text-[#ffd447]">
+          ABISMO DE ELDRATH • V0
+        </span>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- ÁREA CENTRAL: 3 COLUNAS DE MODOS (DUELO, MASMORRA, RAID) + TAVERNA  -->
+    <!-- =================================================================== -->
+    <section class="relative flex-1 grid grid-cols-12 gap-2.5 sm:gap-4 px-3 sm:px-7 py-3 sm:py-5 items-stretch overflow-hidden z-10">
+
+      <!-- 3 Colunas dos Modos de Batalha (ocupam 9 de 12 colunas em desktop, 12 em mobile) -->
+      <div id="modesContainer" class="col-span-12 lg:col-span-9 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 h-full overflow-y-auto sm:overflow-visible custom-scroll pr-1 sm:pr-0">
+        <!-- Os 3 cards (Duelo, Masmorra, Raid) são renderizados via JS -->
+      </div>
+
+      <!-- Lateral Direita: Balão de Fala + Balcão da Taverna em Pixel Art -->
+      <aside class="hidden lg:flex lg:col-span-3 flex-col items-center justify-center relative pl-1">
+        <!-- Balão de diálogo dinâmico com dicas/avisos de cada modo -->
+        <div class="speech-bubble w-full p-3.5 mb-7 text-center z-10">
+          <p id="tavernKeeperText" class="text-[9px] leading-relaxed font-bold">
+            Escolha seu desafio: Duelo na arena, Masmorra em dupla ou Raid contra Eldrath!
+          </p>
+        </div>
+
+        <!-- Ilustração isométrica do balcão da taverna + barris em SVG Pixel Art -->
+        <div class="relative w-full flex items-center justify-center">
+          <svg class="w-56 h-44 drop-shadow-[0_14px_18px_rgba(0,0,0,0.85)]" viewBox="0 0 180 140" shape-rendering="crispEdges">
+            <!-- Piso de madeira isométrico -->
+            <polygon points="90,34 172,76 90,118 8,76" fill="#593a24" stroke="#1c1009" stroke-width="2"/>
+            <polygon points="8,76 90,118 90,126 8,84" fill="#362113" stroke="#1c1009" stroke-width="2"/>
+            <polygon points="172,76 90,118 90,126 172,84" fill="#26160c" stroke="#1c1009" stroke-width="2"/>
+
+            <!-- Barris empilhados à direita -->
+            <ellipse cx="136" cy="64" rx="12" ry="8" fill="#6e472b" stroke="#1a0f08" stroke-width="2"/>
+            <rect x="124" y="64" width="24" height="14" fill="#593820" stroke="#1a0f08" stroke-width="2"/>
+            <ellipse cx="136" cy="78" rx="12" ry="8" fill="#4a2e1a" stroke="#1a0f08" stroke-width="2"/>
+
+            <ellipse cx="150" cy="74" rx="12" ry="8" fill="#6e472b" stroke="#1a0f08" stroke-width="2"/>
+            <rect x="138" y="74" width="24" height="14" fill="#593820" stroke="#1a0f08" stroke-width="2"/>
+
+            <!-- Taverneiro -->
+            <rect x="82" y="42" width="16" height="16" fill="#4f3b4d" stroke="#140c14" stroke-width="2"/>
+            <rect x="84" y="31" width="12" height="11" fill="#d9b398" stroke="#140c14" stroke-width="2"/>
+            <rect x="84" y="38" width="12" height="6" fill="#e8e2d5"/>
+
+            <!-- Balcão em L -->
+            <polygon points="44,68 96,42 134,62 82,88" fill="#7a4e30" stroke="#1a0f08" stroke-width="2"/>
+            <polygon points="44,68 82,88 82,104 44,84" fill="#4f311c" stroke="#1a0f08" stroke-width="2"/>
+            <polygon points="82,88 134,62 134,78 82,104" fill="#3b2313" stroke="#1a0f08" stroke-width="2"/>
+
+            <!-- Vela e caneca sobre o balcão -->
+            <rect x="64" y="61" width="4" height="6" fill="#f5eedc"/>
+            <rect x="65" y="58" width="2" height="3" fill="#ffae34"/>
+            <rect x="94" y="54" width="5" height="6" fill="#8c6d46"/>
+          </svg>
+        </div>
+
+        <!-- Botão rápido para comparar regras completas dos 3 modos -->
+        <button id="btnCompareModes" type="button" class="pixel-btn-mini mt-1 px-3 py-2 text-[8px] text-[#ffd447]">
+          COMPARAR REGRAS DOS MODOS
+        </button>
+      </aside>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- BARRA INFERIOR (Resumo do Modo + Botões Voltar / Confirmar)         -->
+    <!-- =================================================================== -->
+    <footer class="hud-bar border-t-2 px-4 sm:px-7 py-2.5 sm:py-3 flex items-center justify-between gap-2 z-20 shrink-0">
+      <div class="flex items-center gap-2 overflow-hidden">
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-[#ffd447] animate-pulse shrink-0"></span>
+        <p id="footerPrompt" class="text-[8px] sm:text-[10px] text-[#8ce99a] truncate">
+          Modo selecionado: MASMORRA (2 Heróis • Cripta Sombria)
+        </p>
+      </div>
+
+      <div class="flex items-center gap-3 sm:gap-5 shrink-0">
+        <button id="btnBackSketch" type="button" class="flex items-center gap-1.5 text-[9px] sm:text-[11px] text-[#cfc7ba] hover:text-white cursor-pointer">
+          <span>Voltar</span>
+          <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#3a2629] border border-[#785358] text-[8px]">←</span>
+        </button>
+
+        <button id="btnConfirmMode" type="button" class="flex items-center gap-1.5 text-[9px] sm:text-[11px] text-[#ffd447] hover:text-[#fff099] cursor-pointer">
+          <span>Confirmar</span>
+          <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#4a3719] border border-[#ffd447] text-[8px]">✓</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- =================================================================== -->
+    <!-- MODAL: TABELA COMPARATIVA DAS REGRAS DOS 3 MODOS                    -->
+    <!-- =================================================================== -->
+    <div id="compareModal" class="hidden absolute inset-0 z-40 bg-black/85 flex items-center justify-center p-4">
+      <div class="bg-[#18111e] border-4 border-[#0a060d] rounded-lg max-w-3xl w-full max-h-[88%] flex flex-col shadow-[0_16px_40px_rgba(0,0,0,0.95)]">
+        <div class="flex items-center justify-between px-5 py-3.5 border-b-2 border-[#2f223b]">
+          <div>
+            <h2 class="text-[#ffd447] text-xs sm:text-sm">TABELA DE REGRAS — ABISMO DE ELDRATH</h2>
+            <p class="text-[8px] text-[#a89eb8] mt-1">Resumo técnico de participantes, cenários, limites e recompensas</p>
+          </div>
+          <button id="btnCloseCompare" type="button" class="pixel-btn-mini px-3 py-1.5 text-[10px]">X</button>
+        </div>
+
+        <div class="p-4 sm:p-5 overflow-y-auto custom-scroll space-y-3 text-[8px] sm:text-[9px] text-[#d8d0e3]">
+          <div class="bg-[#110c17] border border-[#2c2038] rounded p-3">
+            <div class="text-[#38b6ff] font-bold mb-1">1. DUELO (DueloArena)</div>
+            <p class="leading-relaxed">• <strong>Equipe:</strong> 2 heróis diferentes (1 de cada lado — Jogador vs Bot ou 2 Jogadores).</p>
+            <p class="leading-relaxed">• <strong>Cenário:</strong> Arena de Areia Negra (neutra, sem bônus de status ou dano).</p>
+            <p class="leading-relaxed">• <strong>Regras:</strong> Nível máximo liberado; limite de 30 rodadas (vence maior % de vida); <strong>0 XP</strong>.</p>
+          </div>
+
+          <div class="bg-[#110c17] border border-[#2c2038] rounded p-3">
+            <div class="text-[#b185ff] font-bold mb-1">2. MASMORRA (MasmorraCampanha)</div>
+            <p class="leading-relaxed">• <strong>Equipe:</strong> 2 heróis diferentes em 3 estágios seguidos (1-1, 1-2 e Boss 1-3 Guardião Caído).</p>
+            <p class="leading-relaxed">• <strong>Cenário:</strong> Cripta Sombria (Sangramento dura +1 turno; Assassino ganha +10% de dano).</p>
+            <p class="leading-relaxed">• <strong>Regras:</strong> Vida mantida entre estágios (+15% cura ao vencer; caídos voltam com 25%); <strong>5 XP totais</strong> (1 + 2 + 2).</p>
+          </div>
+
+          <div class="bg-[#110c17] border border-[#5c2323] rounded p-3">
+            <div class="text-[#ff6b4a] font-bold mb-1">3. RAID DO CHEFE (RaidChefe)</div>
+            <p class="leading-relaxed">• <strong>Equipe:</strong> 4 heróis diferentes: <strong>1 Tank + 1 Curandeiro + 2 Dano</strong>.</p>
+            <p class="leading-relaxed">• <strong>Cenário:</strong> Covil de Brasas (Queimadura dura +1 turno até teto 4; Mago ganha +10% de dano).</p>
+            <p class="leading-relaxed">• <strong>Regras:</strong> Contra Eldrath, o Devorador (iniciativa fixa 10); sem ressurreição; <strong>5 XP por herói</strong> na vitória.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- MODAL DE CONFIRMAÇÃO DO MODO SELECIONADO                            -->
+    <!-- =================================================================== -->
+    <div id="confirmModal" class="hidden absolute inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
+      <div class="bg-[#18111e] border-4 border-[#0a060d] rounded-lg max-w-md w-full p-5 sm:p-6 text-center flex flex-col gap-4 shadow-[0_16px_40px_rgba(0,0,0,0.95)]">
+        <h3 id="confirmModalTitle" class="text-xs sm:text-sm text-[#ffd447]">MODO SELECIONADO!</h3>
+        <p id="confirmModalDesc" class="text-[9px] sm:text-[10px] text-[#ded7e8] leading-relaxed"></p>
+        <div id="confirmModalDetails" class="bg-[#100b14] border border-[#2f223b] rounded p-3 text-left text-[8px] sm:text-[9px] text-[#b9afc9] space-y-1.5"></div>
+        <button id="btnCloseConfirmModal" type="button" class="pixel-btn-mini py-2.5 px-5 text-[10px] self-center">
+          ENTENDIDO
+        </button>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // DADOS DOS 3 MODOS DE BATALHA DE ABISMO DE ELDRATH
+    // =========================================================================
+    const BATTLE_MODES = [
+      {
+        id: "duelo",
+        badge: "1v1",
+        badgeColor: "#38b6ff",
+        barColor: "#38b6ff",
+        name: "DUELO",
+        subtitle: "DueloArena • 2 Heróis",
+        scenarioName: "Arena de Areia Negra",
+        scenarioRule: "Cenário neutro: sem alteração de status ou dano.",
+        isoClass: "iso-arena",
+        description:
+          "Combate direto entre dois heróis distintos (Jogador vs Bot ou 2 Jogadores). Todos entram no nível máximo com habilidades liberadas.",
+        specs: [
+          "Equipe: 2 heróis diferentes",
+          "Limite: 30 rodadas (maior % vida)",
+          "Recompensa: 0 XP (treino/diversão)"
+        ],
+        warning: null,
+        keeperQuote:
+          "Na Arena de Areia Negra não há bônus nem armadilhas. É pura estratégia 1 contra 1!"
+      },
+      {
+        id: "masmorra",
+        badge: "PVE",
+        badgeColor: "#b185ff",
+        barColor: "#b185ff",
+        name: "MASMORRA",
+        subtitle: "MasmorraCampanha • 2 Heróis",
+        scenarioName: "Cripta Sombria (3 Estágios)",
+        scenarioRule: "Sangramento dura +1 turno; Assassino +10% de dano.",
+        isoClass: "iso-crypt",
+        description:
+          "Campanha sequencial pelos estágios 1-1 (Esqueleto e Aranha), 1-2 (Golem e Esqueleto) e o chefe 1-3 Guardião Caído.",
+        specs: [
+          "Equipe: 2 heróis diferentes",
+          "Vida mantida (+15% cura por fase)",
+          "Recompensa: 5 XP (1 + 2 + 2)"
+        ],
+        warning: null,
+        keeperQuote:
+          "Na Cripta Sombria sua vida não enche totalmente entre salas. Se um cair, volta com 25%!"
+      },
+      {
+        id: "raid",
+        badge: "BOSS",
+        badgeColor: "#ff5c47",
+        barColor: "#ff5c47",
+        name: "RAID",
+        subtitle: "RaidChefe • 4 Heróis",
+        scenarioName: "Covil de Brasas (Eldrath)",
+        scenarioRule: "Queimadura dura +1 turno (teto 4); Mago +10% dano.",
+        isoClass: "iso-ember",
+        description:
+          "Batalha épica de 4 heróis contra Eldrath, o Devorador (iniciativa fixa 10). Exige coordenação contra golpes telegrafados e crias.",
+        specs: [
+          "Equipe: 1 Tank + 1 Curandeiro + 2 Dano",
+          "Sem ressurreição durante a luta",
+          "Recompensa: 5 XP por herói"
+        ],
+        warning:
+          "AVISO: A Marca da Cinza exige Curandeiro (Purificar) e o Golpe Esmagador exige Tank (Provocar/Stun)!",
+        keeperQuote:
+          "Atenção! Para enfrentar Eldrath leve 1 Tank contra o Esmagador e 1 Curandeiro para a Marca da Cinza!"
+      }
+    ];
+
+    let selectedModeId = "masmorra";
+
+    function renderModes() {
+      const container = document.getElementById("modesContainer");
+      container.innerHTML = "";
+
+      BATTLE_MODES.forEach((mode) => {
+        const isSelected = mode.id === selectedModeId;
+        const card = document.createElement("div");
+        card.className = `mode-card rounded-b-lg flex flex-col justify-between relative pt-6 pb-3 px-3 cursor-pointer ${
+          isSelected ? "active-mode" : ""
+        }`;
+
+        card.addEventListener("click", () => {
+          selectedModeId = mode.id;
+          renderModes();
+        });
+
+        card.innerHTML = `
+          <!-- Aba superior (1v1 / PVE / BOSS) -->
+          <div class="mode-badge absolute -top-3.5 left-1/2 -translate-x-1/2 w-16 h-6 flex items-end justify-center pb-0.5">
+            <span class="text-[9px] sm:text-[10px] font-bold" style="color: ${mode.badgeColor}">${mode.badge}</span>
+          </div>
+
+          <!-- Cabeçalho do Card -->
+          <div>
+            <div class="text-center pb-2 border-b-2" style="border-color: ${mode.barColor}">
+              <div class="text-[11px] sm:text-xs text-[#f5efe6] tracking-wider">
+                ${mode.name}
+              </div>
+              <div class="text-[7px] mt-1" style="color: ${mode.badgeColor}">
+                ${mode.subtitle}
+              </div>
+            </div>
+
+            <!-- Box Central: Cenário + Regras + Aviso -->
+            <div class="mt-2.5 bg-[#120d17]/90 border border-[#2d2238] rounded p-2.5 flex flex-col gap-2 justify-between">
+              <!-- Faixa do Ambiente / Cenário -->
+              <div class="bg-[#1d1526] border border-[#362847] rounded px-2 py-1.5">
+                <div class="text-[7.5px] text-[#ffd447] font-bold">${mode.scenarioName}</div>
+                <div class="text-[6.5px] text-[#c7bdd6] mt-0.5 leading-snug">${mode.scenarioRule}</div>
+              </div>
+
+              <!-- Descrição do Modo -->
+              <p class="text-[7px] sm:text-[7.5px] text-[#ded7e8] leading-relaxed">
+                ${mode.description}
+              </p>
+
+              <!-- Lista de parâmetros técnicos -->
+              <ul class="border-t border-[#261d30] pt-1.5 space-y-1">
+                ${mode.specs
+                  .map(
+                    (sp) =>
+                      `<li class="text-[6.5px] sm:text-[7px] text-[#b4a9c4] leading-snug">• ${sp}</li>`
+                  )
+                  .join("")}
+              </ul>
+
+              ${
+                mode.warning
+                  ? `<div class="bg-[#3b1515] border border-[#8f2d2d] rounded px-2 py-1.5 text-[6.5px] text-[#ffb3a7] leading-snug">
+                      ${mode.warning}
+                    </div>`
+                  : ""
+              }
+            </div>
+          </div>
+
+          <!-- Base isométrica representando o terreno do modo -->
+          <div class="flex flex-col items-center justify-end pt-2.5 pb-1">
+            <span class="text-[6.5px] mb-1 tracking-wider uppercase ${
+              isSelected ? "text-[#ffd447]" : "text-[#7c718c]"
+            }">
+              ${isSelected ? "★ MODO SELECIONADO ★" : "[ Clique para escolher ]"}
+            </span>
+            <div class="iso-platform-wrapper h-10 flex items-center justify-center">
+              <div class="iso-platform ${mode.isoClass}"></div>
+            </div>
+          </div>
+        `;
+
+        container.appendChild(card);
+      });
+
+      updateFeedback();
+    }
+
+    function updateFeedback() {
+      const current = BATTLE_MODES.find((m) => m.id === selectedModeId);
+      if (!current) return;
+
+      document.getElementById("tavernKeeperText").textContent = current.keeperQuote;
+      document.getElementById("footerPrompt").textContent =
+        `Modo selecionado: ${current.name} (${current.scenarioName}) — Pressione Confirmar`;
+    }
+
+    // =========================================================================
+    // EVENTOS DOS BOTÕES E MODAIS
+    // =========================================================================
+    document.getElementById("btnCompareModes").addEventListener("click", () => {
+      document.getElementById("compareModal").classList.remove("hidden");
+    });
+
+    document.getElementById("btnCloseCompare").addEventListener("click", () => {
+      document.getElementById("compareModal").classList.add("hidden");
+    });
+
+    document.getElementById("btnBackSketch").addEventListener("click", () => {
+      const footer = document.getElementById("footerPrompt");
+      footer.textContent = "Esboço isolado: na versão integrada este botão voltará para a Tela Inicial.";
+      footer.style.color = "#ffd447";
+      setTimeout(() => {
+        footer.style.color = "#8ce99a";
+        updateFeedback();
+      }, 2800);
+    });
+
+    document.getElementById("btnConfirmMode").addEventListener("click", () => {
+      const current = BATTLE_MODES.find((m) => m.id === selectedModeId);
+      if (!current) return;
+
+      document.getElementById("confirmModalTitle").textContent = `MODO ${current.name} CONFIRMADO!`;
+      document.getElementById("confirmModalDesc").textContent =
+        "Na versão integrada, esta confirmação levará o jogador para a Tela de Seleção de Equipe já configurada com a quantidade de slots deste modo.";
+
+      const details = document.getElementById("confirmModalDetails");
+      details.innerHTML = `
+        <div><strong style="color:${current.badgeColor}">Modo:</strong> ${current.name} (${current.subtitle})</div>
+        <div><strong class="text-[#ffd447]">Cenário:</strong> ${current.scenarioName}</div>
+        <div><strong class="text-[#ffd447]">Regra Ambiental:</strong> ${current.scenarioRule}</div>
+        ${current.specs.map((s) => `<div>• ${s}</div>`).join("")}
+      `;
+
+      document.getElementById("confirmModal").classList.remove("hidden");
+    });
+
+    document.getElementById("btnCloseConfirmModal").addEventListener("click", () => {
+      document.getElementById("confirmModal").classList.add("hidden");
+    });
+
+    // Inicializa esboço
+    renderModes();
+  </script>
+</body>
+</html>
