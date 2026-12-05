@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Seleção de Equipe - Abismo de Eldrath (Esboço)</title>
+  <title>Seleção de Equipe - Abismo de Eldrath</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -68,14 +68,25 @@
       background: #140f18;
     }
 
-    /* Base isométrica em Pixel Art onde ficará o sprite futuramente */
+    /* Palco isométrico para os sprites animados das classes */
     .iso-platform-wrapper {
+      position: relative;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      width: 100%;
+      height: 116px;
       perspective: 420px;
     }
 
     .iso-platform {
       width: 68px;
       height: 68px;
+      position: absolute;
+      bottom: 3px;
+      left: 50%;
+      margin-left: -34px;
+      z-index: 0;
       transform: rotateX(60deg) rotateZ(45deg);
       background:
         repeating-linear-gradient(
@@ -97,6 +108,24 @@
         6px 6px 0 #3d2617,
         9px 9px 0 #140b06,
         0 14px 20px rgba(0, 0, 0, 0.85);
+    }
+
+    .hero-sprite {
+      position: relative;
+      z-index: 1;
+      display: block;
+      width: 96px;
+      height: 96px;
+      image-rendering: pixelated;
+      filter: drop-shadow(0 4px 3px rgba(0, 0, 0, 0.8));
+    }
+
+    .hero-sprite-modal {
+      display: block;
+      width: 82px;
+      height: 82px;
+      flex-shrink: 0;
+      image-rendering: pixelated;
     }
 
     /* Balão de fala do taverneiro igual à referência */
@@ -285,7 +314,7 @@
         <div class="flex items-center justify-between px-5 py-3.5 border-b-2 border-[#2f223b]">
           <div>
             <h2 class="text-[#ffd447] text-xs sm:text-sm">CLASSES DE ABISMO DE ELDRATH</h2>
-            <p class="text-[8px] text-[#a89eb8] mt-1">Esboço textual (artes dos personagens serão inseridas futuramente)</p>
+            <p class="text-[8px] text-[#a89eb8] mt-1">Sprites animados das seis classes; selecione uma para montar a equipe.</p>
           </div>
           <button id="btnCloseRoster" type="button" class="pixel-btn-mini px-3 py-1.5 text-[10px]">X</button>
         </div>
@@ -379,6 +408,38 @@
       }
     ];
 
+    const SPRITE_FRAME_SIZE = 128;
+    const SPRITE_FRAME_COUNT = 6;
+    let spriteFrame = 0;
+    const heroSpriteSheets = Object.fromEntries(HERO_CLASSES.map(({ id }) => {
+      const image = new Image();
+      image.src = `assets/characters/${id}.png`;
+      image.addEventListener("load", drawVisibleHeroSprites, { once: true });
+      return [id, image];
+    }));
+
+    function drawHeroSprite(canvas, heroId, frame = spriteFrame) {
+      const image = heroSpriteSheets[heroId];
+      if (!canvas || !image || !image.complete || image.naturalWidth < SPRITE_FRAME_SIZE) return;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const frameIndex = ((frame % SPRITE_FRAME_COUNT) + SPRITE_FRAME_COUNT) % SPRITE_FRAME_COUNT;
+      ctx.drawImage(
+        image,
+        frameIndex * SPRITE_FRAME_SIZE, 0, SPRITE_FRAME_SIZE, SPRITE_FRAME_SIZE,
+        0, 0, canvas.width, canvas.height
+      );
+    }
+
+    function drawVisibleHeroSprites() {
+      document.querySelectorAll("[data-hero-sprite]").forEach((canvas) => {
+        drawHeroSprite(canvas, canvas.getAttribute("data-hero-sprite"));
+      });
+    }
+
     // Configuração dos slots P1, P2, P3 e P4 (cores inspiradas na imagem de referência)
     const SLOT_CONFIG = [
       { label: "P1", badgeColor: "#e63946", barColor: "#e63946" },
@@ -387,7 +448,7 @@
       { label: "P4", badgeColor: "#ffd447", barColor: "#ffd447" }
     ];
 
-    // Estado atual do esboço
+    // Estado atual da equipe
     let currentMode = "raid"; // "raid" (4 slots), "masmorra" (2 slots), "duelo" (2 slots)
     let activeSlotIndex = 0;
     // null = "Selecionar classe", ou índice em HERO_CLASSES (0..5)
@@ -462,7 +523,7 @@
               >&gt;</button>
             </div>
 
-            <!-- Área central reservada ao Nome + Descrição (substituindo o retrato enquanto não há arte) -->
+            <!-- Painel de papel, passiva e descrição da classe -->
             <div class="mt-2.5 bg-[#120d17]/90 border border-[#2d2238] rounded p-2 sm:p-2.5 flex flex-col gap-1.5 min-h-[115px] sm:min-h-[145px] justify-between">
               ${
                 isLockedByMode
@@ -498,19 +559,23 @@
             </div>
           </div>
 
-          <!-- Base isométrica vazia aguardando futuro sprite em Pixel Art -->
           <div class="flex flex-col items-center justify-end pt-2 pb-1">
             <span class="text-[6.5px] text-[#7c718c] mb-1 tracking-wider uppercase">
-              ${hero ? "[ Arte pendente ]" : "[ Slot vazio ]"}
+              ${hero ? "PERSONAGEM" : "SLOT VAZIO"}
             </span>
-            <div class="iso-platform-wrapper h-10 flex items-center justify-center">
-              <div class="iso-platform"></div>
+            <div class="iso-platform-wrapper">
+              <div class="iso-platform" aria-hidden="true"></div>
+              ${hero
+                ? `<canvas class="hero-sprite" data-hero-sprite="${hero.id}" width="128" height="128" role="img" aria-label="${hero.name}"></canvas>`
+                : ""}
             </div>
           </div>
         `;
 
         container.appendChild(card);
       });
+
+      drawVisibleHeroSprites();
 
       // Eventos das setas < e >
       container.querySelectorAll("button[data-action]").forEach((btn) => {
@@ -610,11 +675,16 @@
         item.className = "bg-[#110c17] border-2 border-[#2c2038] rounded p-3 flex flex-col justify-between gap-2";
         item.innerHTML = `
           <div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[10px] text-[#f5efe6]">${hero.name}</span>
-              <span class="text-[8px] px-1.5 py-0.5 rounded bg-[#1e1626]" style="color: ${hero.roleColor}">${hero.role}</span>
+            <div class="flex items-center gap-3">
+              <canvas class="hero-sprite-modal" data-hero-sprite="${hero.id}" width="128" height="128" role="img" aria-label="${hero.name}"></canvas>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[10px] text-[#f5efe6]">${hero.name}</span>
+                  <span class="text-[8px] px-1.5 py-0.5 rounded bg-[#1e1626]" style="color: ${hero.roleColor}">${hero.role}</span>
+                </div>
+                <div class="text-[8px] text-[#ffd447] mt-1">Passiva: ${hero.passiveName}</div>
+              </div>
             </div>
-            <div class="text-[8px] text-[#ffd447] mt-1">Passiva: ${hero.passiveName}</div>
             <p class="text-[8px] text-[#cfc7db] leading-relaxed mt-1.5">${hero.description}</p>
           </div>
           <button
@@ -627,6 +697,8 @@
         `;
         grid.appendChild(item);
       });
+
+      drawVisibleHeroSprites();
 
       grid.querySelectorAll("button[data-pick-hero]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -710,7 +782,13 @@
       document.getElementById("validationModal").classList.add("hidden");
     });
 
-    // Inicializa esboço
+    // Inicia as animações dos retratos
+    window.setInterval(() => {
+      if (document.hidden) return;
+      spriteFrame = (spriteFrame + 1) % SPRITE_FRAME_COUNT;
+      drawVisibleHeroSprites();
+    }, 180);
+
     renderSlots();
   </script>
 </body>
