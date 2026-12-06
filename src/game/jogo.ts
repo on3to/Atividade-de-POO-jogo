@@ -431,6 +431,20 @@ export class Jogo {
         return ConversorParaTela.conta(this.buscarConta(id));
     }
 
+    public temConta(id:string):boolean {
+        return this._repositorio.buscar(id) !== null;
+    }
+
+    public exportarConta(id:string):DadosConta {
+        return this.buscarConta(id).paraDados();
+    }
+
+    public importarConta(dados:DadosConta, novoId = dados.id):void {
+        if (this._repositorio.buscar(novoId)) throw new JogadorDuplicadoError(`a conta "${novoId}"`);
+        const conta = Conta.deDados({ ...dados, id: novoId });
+        this._repositorio.salvar(conta);
+    }
+
     // Cadastra um personagem na conta (no máximo um por classe).
     public cadastrarPersonagem(idConta:string, classe:ClasseHeroi, nome:string):ContaParaTela {
         const conta = this.buscarConta(idConta);
@@ -462,9 +476,15 @@ export class Jogo {
     }
 
     // Começa uma Masmorra com 2 heróis da conta.
-    public iniciarMasmorra(idConta:string, classes:ClasseHeroi[], controle:ControleDoLado = 'jogador'):EstadoDaBatalha {
+    public iniciarMasmorra(
+        idConta:string,
+        classes:ClasseHeroi[],
+        controle:ControleDoLado = 'jogador',
+        estagioInicial = 1,
+        xpAcumulado = 0,
+    ):EstadoDaBatalha {
         const herois = this.heroisDaConta(idConta, classes);
-        return this.comecar(new Masmorra(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle)));
+        return this.comecar(new Masmorra(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle), estagioInicial, xpAcumulado));
     }
 
     // ---------- Turnos ----------

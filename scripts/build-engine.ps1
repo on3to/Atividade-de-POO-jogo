@@ -11,9 +11,10 @@ if (-not $buildDirectory.StartsWith($pathPrefix, [System.StringComparison]::Ordi
 }
 
 $sourceFiles = @(
-    'game/balanceamento.ts', 'game/batalha.ts', 'game/cenarios.ts', 'game/efeitos.ts',
+    'game/balanceamento.ts', 'game/batalha.ts', 'game/cenarios.ts', 'game/efeitos.ts', 'game/saves.ts',
     'game/excecoes.ts', 'game/habilidades.ts', 'game/ia.ts', 'game/jogo.ts', 'game/personagens.ts',
-    'data/game-data.ts', 'ui/main-scene.ts', 'ui/game-engine.ts', 'ui/combat-animations.ts',
+    'data/game-data.ts', 'animations/types.ts', 'animations/sprite-sheet.ts', 'animations/animation-config.ts',
+    'animations/animation-controller.ts', 'ui/main-scene.ts', 'ui/game-engine.ts', 'ui/combat-animations.ts',
     'ui/navigation.ts', 'ui/app.ts'
 )
 
@@ -27,7 +28,7 @@ try {
         $compiledRelative = $fileName -replace '\.ts$', '.js'
         $moduleId = $compiledRelative.Replace('\', '/')
         $compiledFile = Join-Path $buildDirectory $compiledRelative
-        $compiledSource = Get-Content -LiteralPath $compiledFile -Raw
+        $compiledSource = Get-Content -LiteralPath $compiledFile -Raw -Encoding UTF8
         "    '$moduleId': function (module, exports, require) {`n$compiledSource`n    }"
     }
 

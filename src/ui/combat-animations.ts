@@ -1,37 +1,72 @@
-import type { CharacterData, CharacterId } from "../data/game-data.js";
+import type { CharacterData, CharacterId, EnemyData } from "../data/game-data.js";
+import { AnimationController } from "../animations/animation-controller.js";
+import { getAnimationProfile } from "../animations/animation-config.js";
+import { SpriteSheet } from "../animations/sprite-sheet.js";
 
 export interface EldrathCombatAnimationAPI {
-  play(heroId: CharacterId, source: HTMLElement, target: HTMLElement | null): Promise<boolean>;
-  playEnemy(source: HTMLElement, target: HTMLElement): Promise<boolean>;
-  createSprite(hero: CharacterData, className?: string): HTMLDivElement;
-  setFrame(node: HTMLElement, hero: CharacterData, row: number, column: number): void;
+  attachHero(node:HTMLElement, hero:CharacterData, defeated?:boolean):void;
+  attachEnemy(node:HTMLElement, enemy:EnemyData, defeated?:boolean):void;
+  release(root:HTMLElement):void;
+  play(heroId:CharacterId, source:HTMLElement, target:HTMLElement | null, actionName?:string):Promise<boolean>;
+  playEnemy(source:HTMLElement, target:HTMLElement, enemy:EnemyData):Promise<boolean>;
+  playHit(node:HTMLElement):Promise<void>;
+  playDeath(node:HTMLElement):Promise<void>;
+  createSprite(hero:CharacterData, className?:string):HTMLDivElement;
+  setFrame(node:HTMLElement, actor:CharacterData | EnemyData, row:number, column:number):void;
 }
+
+type ActionVisual = "fireball" | "arcane" | "meteor" | "ice" | "heal" | "ward" | "battlecry" | "holy" | "poison" | "bleed" | "stun" | "spin" | "slash";
+
+const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
+  "effect-slash": { size: 54, duration: 420 },
+  "effect-impact": { size: 64, duration: 450 },
+  "effect-heal": { size: 80, duration: 900 },
+  "effect-arcane": { size: 34, duration: 520 },
+  "effect-ice": { size: 42, duration: 520 },
+  "effect-poison": { size: 72, duration: 560 },
+  "effect-bleed": { size: 58, duration: 480 },
+  "effect-stun": { size: 62, duration: 520 },
+  "effect-holy": { size: 72, duration: 620 },
+  "effect-ward": { size: 76, duration: 700 },
+  "effect-battlecry": { size: 100, duration: 620 },
+  "effect-spin": { size: 90, duration: 520 },
+  "effect-meteor": { size: 78, duration: 600 },
+};
 
 (function () {
   "use strict";
 
   const DATA = window.EldrathGameData;
-  const byId = new Map(DATA.characters.map(function (hero) { return [hero.id, hero] as const; }));
+  const heroes = new Map(DATA.characters.map(function (hero) { return [hero.id, hero] as const; }));
+  const controllers = new Map<HTMLElement, AnimationController>();
 
-  function setFrame(node:HTMLElement, hero:CharacterData, row:number, column:number):void {
-    const cols = hero.spriteCols || 6;
-    const rows = hero.spriteRows || 8;
-    node.style.backgroundImage = "url('" + encodeURI(hero.sprite) + "')";
-    node.style.backgroundSize = (cols * 100) + "% " + (rows * 100) + "%";
-    node.style.backgroundPosition = (cols === 1 ? 0 : column / (cols - 1) * 100) + "% " + (rows === 1 ? 0 : row / (rows - 1) * 100) + "%";
+  function controllerFor(node:HTMLElement, actor:CharacterData | EnemyData):AnimationController {
+    const existing = controllers.get(node);
+    if (existing && node.dataset.animationActor === actor.id) return existing;
+    if (existing) existing.destroy();
+    const controller = new AnimationController(node, getAnimationProfile(actor));
+    node.dataset.animationActor = actor.id;
+    controllers.set(node, controller);
+    return controller;
   }
 
-  function animateFrames(node:HTMLElement, hero:CharacterData, row:number, count:number, interval:number):() => void {
-    let frame = 0;
-    setFrame(node, hero, row, frame);
-    const timer = window.setInterval(function () {
-      frame = (frame + 1) % Math.max(1, count);
-      setFrame(node, hero, row, frame);
-    }, interval || 90);
-    return function () {
-      window.clearInterval(timer);
-      setFrame(node, hero, 0, 0);
-    };
+  function attachHero(node:HTMLElement, hero:CharacterData, defeated = false):void {
+    const controller = controllerFor(node, hero);
+    if (defeated) controller.setDeadPose();
+  }
+
+  function attachEnemy(node:HTMLElement, enemy:EnemyData, defeated = false):void {
+    const controller = controllerFor(node, enemy);
+    if (defeated) controller.setDeadPose();
+  }
+
+  function release(root:HTMLElement):void {
+    controllers.forEach(function (controller, node) {
+      if (node === root || root.contains(node)) {
+        controller.destroy();
+        controllers.delete(node);
+      }
+    });
   }
 
   function getStage(source:Element | null, target:Element | null):HTMLElement | null {
@@ -40,122 +75,244 @@ export interface EldrathCombatAnimationAPI {
     return stage instanceof HTMLElement ? stage : null;
   }
 
+  function wait(milliseconds:number):Promise<void> {
+    return new Promise<void>(function (resolve) { window.setTimeout(resolve, milliseconds); });
+  }
+
+  function normalizedActionName(actionName:string):string {
+    return actionName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function actionVisual(heroId:CharacterId, actionName:string):ActionVisual {
+    const name = normalizedActionName(actionName);
+    if (name.includes("bola de fogo")) return "fireball";
+    if (name.includes("raio arcano")) return "arcane";
+    if (name.includes("chuva de meteoros")) return "meteor";
+    if (name.includes("raio de gelo")) return "ice";
+    if (name.includes("cura") || name.includes("purificar")) return "heal";
+    if (name.includes("luz sagrada") || name.includes("martelo do julgamento") || name.includes("chamado sagrado")) return "holy";
+    if (name.includes("muralha") || name.includes("frenesi") || name.includes("intocavel") ||
+        name.includes("aura protetora") || name.includes("passo sombrio")) return "ward";
+    if (name.includes("grito de guerra")) return "battlecry";
+    if (name.includes("redemoinho")) return "spin";
+    if (name.includes("venenada")) return "poison";
+    if (name.includes("dilacerante")) return "bleed";
+    if (name.includes("atordoante")) return "stun";
+    return heroId === "mago" ? "fireball" : "slash";
+  }
+
+  function effectClass(visual:ActionVisual):string {
+    if (visual === "fireball") return "effect-impact";
+    if (visual === "arcane" || visual === "ice" || visual === "poison" || visual === "bleed" ||
+        visual === "stun" || visual === "holy" || visual === "ward" || visual === "battlecry" ||
+        visual === "spin" || visual === "meteor" || visual === "heal") return "effect-" + visual;
+    return "effect-slash";
+  }
+
+  function targetsIn(stage:HTMLElement | null, selector:string, fallback:Element | null):Element[] {
+    if (!stage) return fallback ? [fallback] : [];
+    const targets = Array.from(stage.querySelectorAll<HTMLElement>(selector));
+    return targets.length ? targets : (fallback ? [fallback] : []);
+  }
+
+  function showEffects(stage:HTMLElement | null, targets:Element[], className:string):void {
+    targets.forEach(function (target) { placeEffect(stage, target, className); });
+  }
+
   function placeEffect(stage:HTMLElement | null, target:Element | null, className:string):HTMLSpanElement | null {
     if (!stage || !target) return null;
     const stageRect = stage.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
     const effect = document.createElement("span");
     effect.className = className;
-    effect.style.left = (targetRect.left - stageRect.left + targetRect.width / 2 - 30) + "px";
-    effect.style.top = (targetRect.top - stageRect.top + targetRect.height / 2 - 30) + "px";
+    const metrics = EFFECT_METRICS[className] || { size: 60, duration: 500 };
+    effect.style.left = (targetRect.left - stageRect.left + targetRect.width / 2 - metrics.size / 2) + "px";
+    effect.style.top = (targetRect.top - stageRect.top + targetRect.height / 2 - metrics.size / 2) + "px";
     stage.appendChild(effect);
-    window.setTimeout(function () { effect.remove(); }, 1100);
+    const cleanup = function () { effect.remove(); };
+    effect.addEventListener("animationend", cleanup, { once: true });
+    window.setTimeout(cleanup, metrics.duration + 80);
     return effect;
   }
 
-  function animateProjectile(stage:HTMLElement | null, source:HTMLElement | null, target:HTMLElement | null):Promise<void> {
+  function dash(source:HTMLElement, target:HTMLElement | null, duration:number):Promise<void> {
+    if (!target || typeof source.animate !== "function") return Promise.resolve();
+    const sourceRect = source.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const deltaX = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
+    const deltaY = targetRect.top + targetRect.height / 2 - sourceRect.top - sourceRect.height / 2;
+    const distance = Math.hypot(deltaX, deltaY);
+    if (distance < 1) return Promise.resolve();
+    const sourceRadius = Math.hypot(sourceRect.width * .32, sourceRect.height * .24);
+    const targetRadius = Math.hypot(targetRect.width * .32, targetRect.height * .24);
+    const travel = Math.min(460, Math.max(0, distance - sourceRadius - targetRadius));
+    if (travel < 1) return Promise.resolve();
+    const offsetX = deltaX / distance * travel;
+    const offsetY = deltaY / distance * travel;
+    const offset = "translate(" + offsetX + "px, " + offsetY + "px)";
+    const movement = source.animate([
+      { transform: "translate(0, 0)" },
+      { transform: offset, offset: .58 },
+      { transform: "translate(0, 0)" },
+    ], { duration: duration, easing: "cubic-bezier(.2,.72,.22,1)" });
+    return movement.finished.catch(function () {}).then(function () {});
+  }
+
+  function animateProjectile(stage:HTMLElement | null, source:HTMLElement, target:HTMLElement, projectileClass = "effect-fireball", impactClass = "effect-impact"):Promise<void> {
     return new Promise<void>(function (resolve) {
-      if (!stage || !source || !target) { resolve(); return; }
+      if (!stage) { resolve(); return; }
       const stageRect = stage.getBoundingClientRect();
       const fromRect = source.getBoundingClientRect();
       const toRect = target.getBoundingClientRect();
-      const fromX = fromRect.left - stageRect.left + fromRect.width * 0.68;
-      const fromY = fromRect.top - stageRect.top + fromRect.height * 0.36;
-      const toX = toRect.left - stageRect.left + toRect.width * 0.47;
-      const toY = toRect.top - stageRect.top + toRect.height * 0.43;
+      const fromX = fromRect.left - stageRect.left + fromRect.width * .68;
+      const fromY = fromRect.top - stageRect.top + fromRect.height * .36;
+      const toX = toRect.left - stageRect.left + toRect.width * .47;
+      const toY = toRect.top - stageRect.top + toRect.height * .43;
+      const projectileSize = projectileClass === "effect-fireball" ? 24 : projectileClass === "effect-ice" ? 42 :
+        projectileClass === "effect-poison-projectile" ? 26 : 34;
       const fireball = document.createElement("span");
-      fireball.className = "effect-fireball";
-      fireball.style.left = (fromX - 12) + "px";
-      fireball.style.top = (fromY - 12) + "px";
+      fireball.className = projectileClass;
+      fireball.style.left = (fromX - projectileSize / 2) + "px";
+      fireball.style.top = (fromY - projectileSize / 2) + "px";
       stage.appendChild(fireball);
-      const movement = fireball.animate([
-        { transform: "translate(0, 0) scale(.72)" },
-        { transform: "translate(" + (toX - fromX) + "px, " + (toY - fromY) + "px) scale(1.2)" }
-      ], { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 350 : 760, easing: "linear", fill: "forwards" });
-      movement.onfinish = function () {
+      const finish = function () {
         fireball.remove();
-        placeEffect(stage, target, "effect-impact");
+        placeEffect(stage, target, impactClass);
         resolve();
       };
+      if (typeof fireball.animate !== "function") {
+        window.setTimeout(finish, 760);
+        return;
+      }
+      const movement = fireball.animate([
+        { transform: "translate(0, 0) scale(.72)" },
+        { transform: "translate(" + (toX - fromX) + "px, " + (toY - fromY) + "px) scale(1.2)" },
+      ], { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 350 : 760, easing: "linear", fill: "forwards" });
+      movement.onfinish = finish;
       movement.oncancel = function () { fireball.remove(); resolve(); };
     });
   }
 
-  async function play(heroId:CharacterId, source:HTMLElement, target:HTMLElement | null):Promise<boolean> {
-    const hero = byId.get(heroId);
+  async function play(heroId:CharacterId, source:HTMLElement, target:HTMLElement | null, actionName = ""):Promise<boolean> {
+    const hero = heroes.get(heroId);
     if (!hero || !source) return false;
+    const controller = controllerFor(source, hero);
     const stage = getStage(source, target);
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const duration = reduced ? 350 : 880;
-
-    if (hero.id === "mago") {
-      const stopFrames = animateFrames(source, hero, 2, Math.min(6, hero.spriteCols), 95);
-      await new Promise<void>(function (resolve) { window.setTimeout(resolve, reduced ? 90 : 230); });
-      await animateProjectile(stage, source, target);
-      stopFrames();
-      return true;
-    }
-
     const targetUnit = target && target.closest(".flow-battle-unit, .demo-unit");
     const targetIsAlly = targetUnit instanceof HTMLElement && targetUnit.classList.contains("hero");
-    if (hero.id === "curandeiro" && targetIsAlly) {
-      const stopFrames = animateFrames(source, hero, 2, Math.min(6, hero.spriteCols), 115);
-      await new Promise<void>(function (resolve) { window.setTimeout(resolve, reduced ? 180 : 420); });
-      let ally = null;
-      if (stage) {
-        const allies = Array.from(stage.querySelectorAll(".flow-battle-unit.hero .hero-sprite, .demo-unit.hero .hero-sprite"));
-        ally = target && allies.includes(target) ? target : source;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const visual = actionVisual(heroId, actionName);
+
+    const holyProjectile = visual === "holy" && hero.id === "curandeiro" && normalizedActionName(actionName).includes("luz sagrada");
+    if (visual === "fireball" || visual === "arcane" || visual === "ice" || holyProjectile) {
+      controller.playLoop("cast", target);
+      if (target) {
+        await wait(reduced ? 90 : 230);
+        const projectileClass = visual === "fireball" ? "effect-fireball" : holyProjectile ? "effect-holy-projectile" : "effect-" + visual;
+        await animateProjectile(stage, source, target, projectileClass);
+      } else {
+        await controller.playOnce("cast", target);
       }
-      placeEffect(stage, ally, "effect-heal");
-      await new Promise<void>(function (resolve) { window.setTimeout(resolve, reduced ? 120 : 380); });
-      stopFrames();
+      controller.returnToIdle();
       return true;
     }
 
-    const stopFrames = animateFrames(source, hero, 1, Math.min(6, hero.spriteCols), 82);
-    let offset = 190;
-    if (target) {
-      const sourceRect = source.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      const delta = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
-      const direction = delta >= 0 ? 1 : -1;
-      offset = direction * Math.max(70, Math.min(460, Math.abs(delta) - targetRect.width * 0.45));
+    if (visual === "meteor") {
+      controller.playLoop("cast", target);
+      await wait(reduced ? 80 : 220);
+      const targets = targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target);
+      showEffects(stage, targets, "effect-meteor");
+      controller.returnToIdle();
+      return true;
     }
-    const motion = source.animate([
-      { transform: "translateX(0)" },
-      { transform: "translateX(" + offset + "px)" , offset: .58 },
-      { transform: "translateX(0)" }
-    ], { duration: duration, easing: "cubic-bezier(.2,.72,.22,1)" });
-    await new Promise<void>(function (resolve) { window.setTimeout(function () { placeEffect(stage, target, "effect-slash"); resolve(); }, reduced ? 90 : duration * .48); });
-    await motion.finished.catch(function () {});
-    stopFrames();
+
+    if (visual === "heal" || (hero.id === "curandeiro" && targetIsAlly)) {
+      await controller.playOnce("cast", target);
+      const recipients = normalizedActionName(actionName).includes("grupo")
+        ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", target)
+        : (target ? [target] : [source]);
+      showEffects(stage, recipients, "effect-heal");
+      return true;
+    }
+
+    if (visual === "ward" || visual === "battlecry") {
+      await controller.playOnce("cast", target || source);
+      if (visual === "battlecry") {
+        placeEffect(stage, source, "effect-battlecry");
+        showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-impact");
+      } else {
+        const recipients = normalizedActionName(actionName).includes("aura protetora")
+          ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", source)
+          : [source];
+        showEffects(stage, recipients, "effect-ward");
+      }
+      return true;
+    }
+
+    if (visual === "spin") {
+      await controller.playOnce("attack", target);
+      placeEffect(stage, source, "effect-spin");
+      showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-slash");
+      return true;
+    }
+
+    const movementDuration = reduced ? 350 : 880;
+    const impactClass = effectClass(visual);
+    const movement = dash(source, target, movementDuration);
+    const impact = wait(movementDuration * .58).then(function () { placeEffect(stage, target, impactClass); });
+    await Promise.all([controller.playOnce("attack", target), movement, impact]);
     return true;
   }
 
-  async function playEnemy(source:HTMLElement, target:HTMLElement):Promise<boolean> {
+  async function playEnemy(source:HTMLElement, target:HTMLElement, enemy:EnemyData):Promise<boolean> {
     if (!source || !target) return false;
-    const stage = getStage(source, target);
+    const controller = controllerFor(source, enemy);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const sourceRect = source.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    const delta = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
-    const offset = (delta >= 0 ? 1 : -1) * Math.max(42, Math.min(280, Math.abs(delta) - targetRect.width * .4));
-    const movement = source.animate([
-      { transform: "translateX(0)" },
-      { transform: "translateX(" + offset + "px)" },
-      { transform: "translateX(0)" }
-    ], { duration: reduced ? 300 : 620, easing: "cubic-bezier(.2,.72,.22,1)" });
-    await new Promise<void>(function (resolve) { window.setTimeout(function () { placeEffect(stage, target, "effect-impact"); resolve(); }, reduced ? 100 : 300); });
-    await movement.finished.catch(function () {});
+    const stage = getStage(source, target);
+    if (enemy.id === "eldrath" || enemy.id === "aranha") {
+      await controller.playOnce("attack", target);
+      await wait(reduced ? 90 : 180);
+      await animateProjectile(stage, source, target, enemy.id === "eldrath" ? "effect-fireball" : "effect-poison-projectile",
+        enemy.id === "eldrath" ? "effect-impact" : "effect-poison");
+      return true;
+    }
+    const movementDuration = reduced ? 300 : 620;
+    const movement = dash(source, target, movementDuration);
+    const impact = wait(movementDuration * .58).then(function () { placeEffect(stage, target, "effect-impact"); });
+    await Promise.all([controller.playOnce("attack", target), movement, impact]);
     return true;
+  }
+
+  function playHit(node:HTMLElement):Promise<void> {
+    const controller = controllers.get(node);
+    return controller ? controller.playHit() : Promise.resolve();
+  }
+
+  function playDeath(node:HTMLElement):Promise<void> {
+    const controller = controllers.get(node);
+    return controller ? controller.playDeath() : Promise.resolve();
+  }
+
+  function setFrame(node:HTMLElement, actor:CharacterData | EnemyData, row:number, column:number):void {
+    new SpriteSheet(actor).setFrame(node, { row: row, column: column });
   }
 
   function createSprite(hero:CharacterData, className = "hero-sprite"):HTMLDivElement {
     const sprite = document.createElement("div");
     sprite.className = className + (hero.spriteCols === 12 ? " cols-12" : "");
-    setFrame(sprite, hero, 0, 0);
+    attachHero(sprite, hero);
     return sprite;
   }
 
-  window.EldrathCombatAnimations = { play: play, playEnemy: playEnemy, createSprite: createSprite, setFrame: setFrame };
+  window.EldrathCombatAnimations = {
+    attachHero: attachHero,
+    attachEnemy: attachEnemy,
+    release: release,
+    play: play,
+    playEnemy: playEnemy,
+    playHit: playHit,
+    playDeath: playDeath,
+    createSprite: createSprite,
+    setFrame: setFrame,
+  };
 }());

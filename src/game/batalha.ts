@@ -687,12 +687,25 @@ export class Masmorra extends Encontro {
         { nome: 'Estágio 1-3 (chefe)', criarInimigos: () => [new GuardiaoCaido('guardiao')] },
     ];
 
-    private _indiceDoEstagio = 0;
-    private _xpAcumulado = 0;
+    private _indiceDoEstagio:number;
+    private _xpAcumulado:number;
 
     // Cria a Masmorra.
-    constructor(herois:Personagem[], registro:RegistroDeCombate, aoConcluir:AoConcluirEncontro, iaDosHerois:EstrategiaCombate | null = null) {
+    constructor(
+        herois:Personagem[],
+        registro:RegistroDeCombate,
+        aoConcluir:AoConcluirEncontro,
+        iaDosHerois:EstrategiaCombate | null = null,
+        estagioInicial = 1,
+        xpAcumulado = 0,
+    ) {
         super(herois, new CriptaSombria(), registro, aoConcluir, iaDosHerois);
+        if (!Number.isInteger(estagioInicial) || estagioInicial < 1 || estagioInicial > Masmorra.ESTAGIOS.length) {
+            throw new BatalhaInvalidaError('O estágio salvo da Masmorra é inválido.');
+        }
+        if (!Number.isFinite(xpAcumulado) || xpAcumulado < 0) throw new BatalhaInvalidaError('O XP salvo da Masmorra é inválido.');
+        this._indiceDoEstagio = estagioInicial - 1;
+        this._xpAcumulado = xpAcumulado;
     }
 
     // Nome do modo.

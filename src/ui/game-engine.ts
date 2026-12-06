@@ -1,13 +1,21 @@
-import { HABILIDADES, INIMIGOS } from '../game/balanceamento.js';
+import { HABILIDADES, INIMIGOS, PROGRESSAO } from '../game/balanceamento.js';
 import type { ClasseHeroi, DadosHabilidade } from '../game/balanceamento.js';
 import { Jogo, RepositorioEmMemoria, RepositorioLocalStorage } from '../game/jogo.js';
-import type { AcaoParaTela, ClasseParaTela, ContaParaTela, EstadoDaBatalha } from '../game/jogo.js';
+import type { AcaoParaTela, ClasseParaTela, ContaParaTela, DadosConta, EstadoDaBatalha } from '../game/jogo.js';
 import type { EventoDeCombate } from '../game/batalha.js';
 import type { CharacterData, CharacterId, EldrathGameDataContract, ModeId, RosterValidation } from '../data/game-data.js';
+import { createSaveArchive, SaveStore, type CampaignSave, type PlayerSaveProfile } from '../game/saves.js';
 
 export interface BattleRequestConfig {
     mode: ModeId;
     characters: CharacterData[];
+    resume?: boolean;
+}
+
+export interface ActiveCampaign {
+    profileId:string;
+    campaignId:string;
+    accountId:string;
 }
 
 export interface EldrathGameRuntime {
@@ -21,6 +29,15 @@ export interface EldrathGameRuntime {
     advanceAI(): EstadoDaBatalha;
     start(config: BattleRequestConfig): EstadoDaBatalha;
     synchronizeCatalog(): void;
+    savesArePersistent(): boolean;
+    listSaveProfiles(): PlayerSaveProfile[];
+    getSaveProfile(profileId:string): PlayerSaveProfile;
+    createSaveProfile(nickname:string): PlayerSaveProfile;
+    createCampaign(profileId:string): CampaignSave;
+    selectCampaign(profileId:string, campaignId:string): CampaignSave;
+    getActiveCampaign(): ActiveCampaign | null;
+    exportSave(profileId:string): string;
+    importSave(raw:string): PlayerSaveProfile;
 }
 
 const CLASSE_POR_ID:Record<string, ClasseHeroi> = {
@@ -31,19 +48,32 @@ const CLASSE_POR_ID:Record<string, ClasseHeroi> = {
     barbaro: 'Barbaro',
     assassino: 'Assassino',
 };
-const ID_DA_CONTA = 'abismo-de-eldrath-local';
-
-let repositorio;
+const ID_CONTA_LEGADA = 'abismo-de-eldrath-local';
+let armazenamento:Storage | null = null;
 try {
-    repositorio = new RepositorioLocalStorage(window.localStorage, 'abismo-de-eldrath:contas');
+    armazenamento = window.localStorage;
+    armazenamento.getItem('abismo-de-eldrath:saves');
+} catch { armazenamento = null; }
+
+let repositorio:RepositorioLocalStorage | RepositorioEmMemoria;
+try {
+    if (!armazenamento) throw new Error('O armazenamento local não está disponível.');
+    repositorio = new RepositorioLocalStorage(armazenamento, 'abismo-de-eldrath:contas');
     repositorio.buscar('__teste_de_armazenamento__');
 } catch {
+    armazenamento = null;
     repositorio = new RepositorioEmMemoria();
 }
 
 const jogo = new Jogo(repositorio);
+const saves = new SaveStore(armazenamento);
 const eventos:EventoDeCombate[] = [];
 jogo.aoRegistrarEvento((evento) => eventos.push(evento));
+let campanhaAtiva:ActiveCampaign | null = null;
+
+try {
+    if (jogo.temConta(ID_CONTA_LEGADA)) saves.migrateLegacyAccount(ID_CONTA_LEGADA);
+} catch { /* Uma falha de migração não apaga o save antigo. */ }
 
 function classeDoPersonagem(id:string):ClasseHeroi {
     const classe = CLASSE_POR_ID[id];
@@ -51,18 +81,99 @@ function classeDoPersonagem(id:string):ClasseHeroi {
     return classe;
 }
 
-function garantirConta(personagens:CharacterData[]):void {
+function garantirConta(idConta:string, personagens:CharacterData[]):void {
     let conta:ContaParaTela;
     try {
-        conta = jogo.abrirConta(ID_DA_CONTA);
+        conta = jogo.abrirConta(idConta);
     } catch {
-        conta = jogo.criarConta(ID_DA_CONTA);
+        conta = jogo.criarConta(idConta);
     }
     const cadastrados = new Set(conta.personagens.map((personagem) => personagem.classe));
     personagens.forEach((personagem) => {
         const classe = classeDoPersonagem(personagem.id);
-        if (!cadastrados.has(classe)) jogo.cadastrarPersonagem(ID_DA_CONTA, classe, personagem.name);
+        if (!cadastrados.has(classe)) {
+            jogo.cadastrarPersonagem(idConta, classe, personagem.name);
+            cadastrados.add(classe);
+        }
     });
+}
+
+function activeCampaignData():{ profile:PlayerSaveProfile; campaign:CampaignSave } {
+    if (!campanhaAtiva) throw new Error('Carregue ou crie um jogo antes de iniciar a campanha.');
+    const profile = saves.getProfile(campanhaAtiva.profileId);
+    const campaign = profile.campaigns.find((item) => item.id === campanhaAtiva?.campaignId);
+    if (!campaign) throw new Error('A campanha ativa não foi encontrada.');
+    return { profile, campaign };
+}
+
+function atualizarProgressoDaCampanha(estado:EstadoDaBatalha):EstadoDaBatalha {
+    if (!campanhaAtiva) return estado;
+    const { profile, campaign } = activeCampaignData();
+    const stage = estado.estagio?.atual ?? 1;
+    let accruedXp = campaign.accruedXp;
+    if (campaign.mode === 'masmorra' && stage > campaign.currentStage) {
+        for (let finishedStage = campaign.currentStage; finishedStage < stage; finishedStage += 1) {
+            accruedXp += PROGRESSAO.xpPorEstagioDaMasmorra[finishedStage - 1] || 0;
+        }
+    }
+    try {
+        saves.updateCampaign(profile.id, campaign.id, {
+            currentStage: stage,
+            totalStages: estado.estagio?.total ?? campaign.totalStages,
+            accruedXp,
+            status: estado.resultado ? 'completed' : 'in-progress',
+            result: estado.resultado?.motivo || '',
+        });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        window.dispatchEvent(new CustomEvent('eldrath:save:error', { detail: { message } }));
+    }
+    return estado;
+}
+
+function createCampaign(profileId:string):CampaignSave {
+    const campaign = saves.createCampaign(profileId);
+    campanhaAtiva = { profileId, campaignId: campaign.id, accountId: campaign.accountId };
+    try { jogo.criarConta(campaign.accountId); }
+    catch (error) { campanhaAtiva = null; throw error; }
+    return campaign;
+}
+
+function selectCampaign(profileId:string, campaignId:string):CampaignSave {
+    const profile = saves.getProfile(profileId);
+    const campaign = profile.campaigns.find((item) => item.id === campaignId);
+    if (!campaign) throw new Error('A campanha selecionada não foi encontrada.');
+    campanhaAtiva = { profileId: profile.id, campaignId: campaign.id, accountId: campaign.accountId };
+    return campaign;
+}
+
+function exportSave(profileId:string):string {
+    const profile = saves.getProfile(profileId);
+    const accounts:Record<string, DadosConta> = {};
+    profile.campaigns.forEach((campaign) => {
+        if (jogo.temConta(campaign.accountId)) accounts[campaign.accountId] = jogo.exportarConta(campaign.accountId);
+    });
+    return JSON.stringify(createSaveArchive(profile, accounts), null, 2);
+}
+
+function importSave(raw:string):PlayerSaveProfile {
+    const archive = SaveStore.parseArchive(raw);
+    saves.canImportProfile(archive.profile);
+    const imported:PlayerSaveProfile = {
+        ...archive.profile,
+        campaigns: archive.profile.campaigns.map((campaign) => ({
+            ...campaign,
+            accountId: `eldrath-save:${encodeURIComponent(archive.profile.id)}:${campaign.id}`,
+            selectedCharacterIds: [...campaign.selectedCharacterIds],
+        })),
+    };
+    imported.campaigns.forEach((campaign, index) => {
+        const source = archive.profile.campaigns[index];
+        const account = archive.accounts[source.accountId];
+        if (account) jogo.importarConta(account, campaign.accountId);
+        else jogo.criarConta(campaign.accountId);
+    });
+    return saves.importProfile(imported);
 }
 
 function sincronizarCatalogo():void {
@@ -99,16 +210,33 @@ function sincronizarCatalogo():void {
 }
 
 function iniciarBatalha(config:BattleRequestConfig):EstadoDaBatalha {
+    const { profile, campaign } = activeCampaignData();
+    const resume = config.resume === true;
+    if (campaign.status === 'completed') throw new Error('Essa campanha foi concluída. Crie uma nova campanha para jogar novamente.');
+    if (campaign.status === 'in-progress' && !resume) throw new Error('Carregue a campanha em andamento ou crie uma nova campanha.');
+    if (resume && (!campaign.mode || campaign.mode !== config.mode)) throw new Error('O modo salvo não corresponde à campanha selecionada.');
+    const accountId = campaign.accountId;
     const personagens = config.characters;
-    garantirConta(personagens);
+    garantirConta(accountId, personagens);
     eventos.length = 0;
-    const selecionados = personagens.map((personagem) => ({ idConta: ID_DA_CONTA, classe: classeDoPersonagem(personagem.id) }));
+    const selecionados = personagens.map((personagem) => ({ idConta: accountId, classe: classeDoPersonagem(personagem.id) }));
+    const stage = resume ? campaign.currentStage : 1;
+    const accruedXp = resume ? campaign.accruedXp : 0;
+    saves.updateCampaign(profile.id, campaign.id, {
+        mode: config.mode,
+        selectedCharacterIds: personagens.map((personagem) => personagem.id),
+        currentStage: stage,
+        totalStages: config.mode === 'masmorra' ? 3 : 1,
+        accruedXp,
+        status: 'in-progress',
+        result: '',
+    });
     if (config.mode === 'duelo') {
         if (selecionados.length !== 2) throw new Error('O Duelo precisa de dois personagens.');
-        return jogo.iniciarDuelo(selecionados[0], selecionados[1], 'ia-atenta', 'jogador');
+        return atualizarProgressoDaCampanha(jogo.iniciarDuelo(selecionados[0], selecionados[1], 'ia-atenta', 'jogador'));
     }
-    if (config.mode === 'raid') return jogo.iniciarRaid(ID_DA_CONTA, selecionados.map((item) => item.classe), 'jogador');
-    if (config.mode === 'masmorra') return jogo.iniciarMasmorra(ID_DA_CONTA, selecionados.map((item) => item.classe), 'jogador');
+    if (config.mode === 'raid') return atualizarProgressoDaCampanha(jogo.iniciarRaid(accountId, selecionados.map((item) => item.classe), 'jogador'));
+    if (config.mode === 'masmorra') return atualizarProgressoDaCampanha(jogo.iniciarMasmorra(accountId, selecionados.map((item) => item.classe), 'jogador', stage, accruedXp));
     throw new Error('Modo de batalha desconhecido.');
 }
 
@@ -127,10 +255,19 @@ const runtime:EldrathGameRuntime = {
             return { valid: false, message: error instanceof Error ? error.message : String(error) };
         }
     },
-    execute: (nome:string, alvoId:string | null) => jogo.executarAcao(nome, alvoId || null),
-    advanceAI: () => jogo.avancarTurnoIA(),
+    execute: (nome:string, alvoId:string | null) => atualizarProgressoDaCampanha(jogo.executarAcao(nome, alvoId || null)),
+    advanceAI: () => atualizarProgressoDaCampanha(jogo.avancarTurnoIA()),
     start: iniciarBatalha,
     synchronizeCatalog: sincronizarCatalogo,
+    savesArePersistent: () => saves.persistent,
+    listSaveProfiles: () => saves.listProfiles(),
+    getSaveProfile: (profileId:string) => saves.getProfile(profileId),
+    createSaveProfile: (nickname:string) => saves.createProfile(nickname),
+    createCampaign,
+    selectCampaign,
+    getActiveCampaign: () => campanhaAtiva ? { ...campanhaAtiva } : null,
+    exportSave,
+    importSave,
 };
 
 sincronizarCatalogo();

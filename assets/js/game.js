@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   "use strict";
   const factories = {    'game/balanceamento.js': function (module, exports, require) {
 "use strict";
@@ -633,10 +633,15 @@ exports.Encontro = Encontro;
 // Masmorra: 2 heróis enfrentam 3 estágios seguidos, o último com o chefe.
 class Masmorra extends Encontro {
     // Cria a Masmorra.
-    constructor(herois, registro, aoConcluir, iaDosHerois = null) {
+    constructor(herois, registro, aoConcluir, iaDosHerois = null, estagioInicial = 1, xpAcumulado = 0) {
         super(herois, new cenarios_js_1.CriptaSombria(), registro, aoConcluir, iaDosHerois);
-        this._indiceDoEstagio = 0;
-        this._xpAcumulado = 0;
+        if (!Number.isInteger(estagioInicial) || estagioInicial < 1 || estagioInicial > Masmorra.ESTAGIOS.length) {
+            throw new excecoes_js_1.BatalhaInvalidaError('O estágio salvo da Masmorra é inválido.');
+        }
+        if (!Number.isFinite(xpAcumulado) || xpAcumulado < 0)
+            throw new excecoes_js_1.BatalhaInvalidaError('O XP salvo da Masmorra é inválido.');
+        this._indiceDoEstagio = estagioInicial - 1;
+        this._xpAcumulado = xpAcumulado;
     }
     // Nome do modo.
     get nome() {
@@ -1272,6 +1277,234 @@ class Veneno extends EfeitoDeDanoContinuo {
     }
 }
 exports.Veneno = Veneno;
+
+    },
+    'game/saves.js': function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SaveStore = void 0;
+exports.normalizeNickname = normalizeNickname;
+exports.createSaveArchive = createSaveArchive;
+const STORAGE_KEY = 'abismo-de-eldrath:saves';
+function normalizeNickname(nickname) {
+    return nickname.normalize('NFKC').trim().toLocaleLowerCase('pt-BR');
+}
+function copyProfile(profile) {
+    return {
+        ...profile,
+        campaigns: profile.campaigns.map((campaign) => ({
+            ...campaign,
+            selectedCharacterIds: [...campaign.selectedCharacterIds],
+        })),
+    };
+}
+function newId(prefix) {
+    const cryptoApi = globalThis.crypto;
+    const unique = typeof cryptoApi?.randomUUID === 'function'
+        ? cryptoApi.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    return `${prefix}-${unique}`;
+}
+class SaveStore {
+    constructor(storage) {
+        this._memoryData = null;
+        this._storage = storage;
+    }
+    get persistent() {
+        return this._storage !== null;
+    }
+    listProfiles() {
+        return this.read().profiles
+            .slice()
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .map(copyProfile);
+    }
+    getProfile(profileId) {
+        const profile = this.read().profiles.find((item) => item.id === profileId);
+        if (!profile)
+            throw new Error('Esse perfil não foi encontrado.');
+        return copyProfile(profile);
+    }
+    createProfile(nickname) {
+        const visibleNickname = nickname.normalize('NFKC').trim();
+        if (!visibleNickname)
+            throw new Error('Digite um apelido para criar o jogo.');
+        if (visibleNickname.length > 24)
+            throw new Error('O apelido deve ter no máximo 24 caracteres.');
+        const id = normalizeNickname(visibleNickname);
+        const index = this.read();
+        if (index.profiles.some((profile) => profile.id === id)) {
+            throw new Error('Esse apelido já tem um save. Carregue o perfil ou crie uma campanha nele.');
+        }
+        const now = new Date().toISOString();
+        const profile = { id, nickname: visibleNickname, createdAt: now, updatedAt: now, campaigns: [] };
+        index.profiles.push(profile);
+        this.write(index);
+        return copyProfile(profile);
+    }
+    createCampaign(profileId) {
+        const index = this.read();
+        const profile = index.profiles.find((item) => item.id === profileId);
+        if (!profile)
+            throw new Error('Carregue um perfil antes de criar uma campanha.');
+        const now = new Date().toISOString();
+        const id = newId('campanha');
+        const campaign = {
+            id,
+            accountId: `eldrath-save:${encodeURIComponent(profile.id)}:${id}`,
+            createdAt: now,
+            updatedAt: now,
+            mode: null,
+            selectedCharacterIds: [],
+            currentStage: 1,
+            totalStages: 1,
+            accruedXp: 0,
+            status: 'new',
+            result: '',
+        };
+        profile.campaigns.push(campaign);
+        profile.updatedAt = now;
+        this.write(index);
+        return { ...campaign, selectedCharacterIds: [] };
+    }
+    updateCampaign(profileId, campaignId, patch) {
+        const index = this.read();
+        const profile = index.profiles.find((item) => item.id === profileId);
+        const campaign = profile?.campaigns.find((item) => item.id === campaignId);
+        if (!profile || !campaign)
+            throw new Error('A campanha selecionada não foi encontrada.');
+        Object.assign(campaign, patch);
+        campaign.updatedAt = new Date().toISOString();
+        profile.updatedAt = campaign.updatedAt;
+        this.write(index);
+        return { ...campaign, selectedCharacterIds: [...campaign.selectedCharacterIds] };
+    }
+    migrateLegacyAccount(accountId) {
+        const index = this.read();
+        if (index.profiles.some((profile) => profile.campaigns.some((campaign) => campaign.accountId === accountId)))
+            return;
+        let nickname = 'Aventureiro legado';
+        let suffix = 2;
+        while (index.profiles.some((profile) => profile.id === normalizeNickname(nickname))) {
+            nickname = `Aventureiro legado ${suffix++}`;
+        }
+        const now = new Date().toISOString();
+        const profile = {
+            id: normalizeNickname(nickname), nickname, createdAt: now, updatedAt: now,
+            campaigns: [{
+                    id: 'campanha-legada', accountId, createdAt: now, updatedAt: now,
+                    mode: null, selectedCharacterIds: [], currentStage: 1, totalStages: 1,
+                    accruedXp: 0, status: 'new', result: '',
+                }],
+        };
+        index.profiles.push(profile);
+        this.write(index);
+    }
+    canImportProfile(profile) {
+        this.validateProfile(profile);
+        if (this.read().profiles.some((item) => item.id === profile.id)) {
+            throw new Error('Já existe um perfil com esse apelido neste navegador.');
+        }
+    }
+    importProfile(profile) {
+        this.canImportProfile(profile);
+        const index = this.read();
+        const imported = copyProfile(profile);
+        index.profiles.push(imported);
+        this.write(index);
+        return copyProfile(imported);
+    }
+    static parseArchive(raw) {
+        let value;
+        try {
+            value = JSON.parse(raw);
+        }
+        catch {
+            throw new Error('O arquivo não contém um JSON válido.');
+        }
+        if (!value || typeof value !== 'object')
+            throw new Error('O arquivo de save está inválido.');
+        const archive = value;
+        if (archive.format !== 'abismo-de-eldrath-save' || archive.version !== 1 || !archive.profile || !archive.accounts || typeof archive.accounts !== 'object') {
+            throw new Error('O arquivo não é um save compatível do Abismo de Eldrath.');
+        }
+        const store = new SaveStore(null);
+        store.validateProfile(archive.profile);
+        for (const [accountId, account] of Object.entries(archive.accounts)) {
+            if (!account || account.id !== accountId || !Array.isArray(account.personagens)) {
+                throw new Error('O save contém dados de conta inválidos.');
+            }
+            const classes = new Set();
+            for (const character of account.personagens) {
+                if (!character || !['Guerreiro', 'Paladino', 'Curandeiro', 'Mago', 'Barbaro', 'Assassino'].includes(character.classe) ||
+                    typeof character.nome !== 'string' || !Number.isFinite(character.xp) || character.xp < 0 || classes.has(character.classe)) {
+                    throw new Error('O save contém dados de personagem inválidos.');
+                }
+                classes.add(character.classe);
+            }
+        }
+        return archive;
+    }
+    read() {
+        const raw = this._storage ? this._storage.getItem(STORAGE_KEY) : this._memoryData;
+        if (!raw)
+            return { version: 1, profiles: [] };
+        let parsed;
+        try {
+            parsed = JSON.parse(raw);
+        }
+        catch {
+            throw new Error('Não foi possível ler os saves deste navegador. Os dados originais foram preservados.');
+        }
+        if (!parsed || typeof parsed !== 'object' || parsed.version !== 1 || !Array.isArray(parsed.profiles)) {
+            throw new Error('O índice de saves é inválido. Os dados originais foram preservados.');
+        }
+        return parsed;
+    }
+    write(index) {
+        const raw = JSON.stringify(index);
+        try {
+            if (this._storage)
+                this._storage.setItem(STORAGE_KEY, raw);
+            else
+                this._memoryData = raw;
+        }
+        catch {
+            throw new Error('Não foi possível salvar neste navegador. O save anterior foi mantido.');
+        }
+    }
+    validateProfile(profile) {
+        if (!profile || typeof profile.id !== 'string' || typeof profile.nickname !== 'string' ||
+            profile.id !== normalizeNickname(profile.nickname) || !Array.isArray(profile.campaigns) ||
+            !profile.nickname.trim() || profile.nickname.length > 24 ||
+            typeof profile.createdAt !== 'string' || typeof profile.updatedAt !== 'string') {
+            throw new Error('O perfil no arquivo de save está inválido.');
+        }
+        const ids = new Set();
+        const accountIds = new Set();
+        profile.campaigns.forEach((campaign) => {
+            if (!campaign || typeof campaign.id !== 'string' || !campaign.id || ids.has(campaign.id) ||
+                typeof campaign.accountId !== 'string' || !campaign.accountId || accountIds.has(campaign.accountId) ||
+                typeof campaign.createdAt !== 'string' || typeof campaign.updatedAt !== 'string' ||
+                !Array.isArray(campaign.selectedCharacterIds) || campaign.selectedCharacterIds.some((id) => !['guerreiro', 'mago', 'curandeiro', 'paladino', 'barbaro', 'assassino'].includes(id)) ||
+                new Set(campaign.selectedCharacterIds).size !== campaign.selectedCharacterIds.length ||
+                !Number.isInteger(campaign.currentStage) || campaign.currentStage < 1 ||
+                !Number.isInteger(campaign.totalStages) || campaign.totalStages < 1 || campaign.currentStage > campaign.totalStages ||
+                !Number.isFinite(campaign.accruedXp) || campaign.accruedXp < 0 ||
+                !['new', 'in-progress', 'completed'].includes(campaign.status) ||
+                typeof campaign.result !== 'string' ||
+                (campaign.mode !== null && !['duelo', 'raid', 'masmorra'].includes(campaign.mode))) {
+                throw new Error('Uma campanha no arquivo de save está inválida.');
+            }
+            ids.add(campaign.id);
+            accountIds.add(campaign.accountId);
+        });
+    }
+}
+exports.SaveStore = SaveStore;
+function createSaveArchive(profile, accounts) {
+    return { format: 'abismo-de-eldrath-save', version: 1, exportedAt: new Date().toISOString(), profile: copyProfile(profile), accounts };
+}
 
     },
     'game/excecoes.js': function (module, exports, require) {
@@ -2365,6 +2598,18 @@ class Jogo {
     abrirConta(id) {
         return ConversorParaTela.conta(this.buscarConta(id));
     }
+    temConta(id) {
+        return this._repositorio.buscar(id) !== null;
+    }
+    exportarConta(id) {
+        return this.buscarConta(id).paraDados();
+    }
+    importarConta(dados, novoId = dados.id) {
+        if (this._repositorio.buscar(novoId))
+            throw new excecoes_js_1.JogadorDuplicadoError(`a conta "${novoId}"`);
+        const conta = Conta.deDados({ ...dados, id: novoId });
+        this._repositorio.salvar(conta);
+    }
     // Cadastra um personagem na conta (no máximo um por classe).
     cadastrarPersonagem(idConta, classe, nome) {
         const conta = this.buscarConta(idConta);
@@ -2387,9 +2632,9 @@ class Jogo {
         return this.comecar(new batalha_js_1.Raid(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle)));
     }
     // Começa uma Masmorra com 2 heróis da conta.
-    iniciarMasmorra(idConta, classes, controle = 'jogador') {
+    iniciarMasmorra(idConta, classes, controle = 'jogador', estagioInicial = 1, xpAcumulado = 0) {
         const herois = this.heroisDaConta(idConta, classes);
-        return this.comecar(new batalha_js_1.Masmorra(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle)));
+        return this.comecar(new batalha_js_1.Masmorra(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle), estagioInicial, xpAcumulado));
     }
     // ---------- Turnos ----------
     // Estado atual da arena.
@@ -3205,7 +3450,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
     ];
     const enemies = [
         {
-            id: "esqueleto", name: "Esqueleto", type: "Mob da Cripta", sprite: "assets/monsters/esqueleto.png", spriteCols: 12, spriteRows: 16,
+            id: "esqueleto", name: "Esqueleto", type: "Mob da Cripta", sprite: "assets/monsters/esqueleto.png", spriteCols: 6, spriteRows: 8,
             stats: { hp: 60, atk: 13, def: 4, speed: 5 },
             lore: "Sentinela reanimado das catacumbas. Suas lâminas oxidadas causam hemorragias persistentes.",
             ability: "Lâmina Enferrujada: recarga 3; causa Sangramento por 3 turnos.",
@@ -3293,6 +3538,372 @@ Object.defineProperty(exports, "__esModule", { value: true });
     };
     window.EldrathGameData = { characters: characters, enemies: enemies, maps: maps, stages: stages, dungeons: dungeons, modes: modes };
 }());
+
+    },
+    'animations/types.js': function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+
+    },
+    'animations/sprite-sheet.js': function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SpriteSheet = void 0;
+const imageCache = new Map();
+class SpriteSheet {
+    constructor(actor) {
+        if (!actor.sprite || actor.spriteCols < 1 || actor.spriteRows < 1) {
+            throw new Error("Configuração de spritesheet inválida para " + actor.id + ".");
+        }
+        this.source = actor.sprite;
+        this.columns = actor.spriteCols;
+        this.rows = actor.spriteRows;
+    }
+    preload() {
+        let request = imageCache.get(this.source);
+        if (!request) {
+            const source = this.source;
+            request = new Promise(function (resolve, reject) {
+                const image = new Image();
+                image.decoding = "async";
+                image.onload = function () { resolve(image); };
+                image.onerror = function () {
+                    imageCache.delete(source);
+                    reject(new Error("Não foi possível carregar a spritesheet: " + source));
+                };
+                image.src = encodeURI(source);
+            });
+            imageCache.set(this.source, request);
+        }
+        return request;
+    }
+    setFrame(node, frame) {
+        const row = Math.max(0, Math.min(this.rows - 1, Math.trunc(frame.row)));
+        const column = Math.max(0, Math.min(this.columns - 1, Math.trunc(frame.column)));
+        node.style.backgroundImage = "url(\"" + encodeURI(this.source) + "\")";
+        node.style.backgroundSize = (this.columns * 100) + "% " + (this.rows * 100) + "%";
+        const x = this.columns <= 1 ? 0 : column / (this.columns - 1) * 100;
+        const y = this.rows <= 1 ? 0 : row / (this.rows - 1) * 100;
+        node.style.backgroundPosition = x + "% " + y + "%";
+        node.style.backgroundRepeat = "no-repeat";
+        node.style.imageRendering = "pixelated";
+    }
+    static cachedSheetCount() {
+        return imageCache.size;
+    }
+}
+exports.SpriteSheet = SpriteSheet;
+
+    },
+    'animations/animation-config.js': function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getAnimationProfile = getAnimationProfile;
+const profiles = new Map();
+function makeClip(row, columns, frameDuration, count = columns) {
+    const frameCount = Math.max(1, Math.min(columns, count));
+    const frames = [];
+    for (let column = 0; column < frameCount; column += 1)
+        frames.push({ row: row, column: column });
+    return { frames: frames, frameDuration: frameDuration, loop: false };
+}
+function idleClip(row, columns) {
+    const pattern = columns > 2 ? [0, 1, 2, 1] : [0, Math.max(0, columns - 1)];
+    return {
+        frames: pattern.map(function (column) { return { row: row, column: Math.min(columns - 1, column) }; }),
+        frameDuration: 260,
+        loop: true,
+    };
+}
+function fixedAttackRow(actorId, rows) {
+    if (actorId === "aranha")
+        return Math.min(7, rows - 1);
+    if (actorId === "golem")
+        return Math.min(7, rows - 1);
+    if (actorId === "guardiao")
+        return Math.min(4, rows - 1);
+    if (actorId === "eldrath")
+        return Math.min(4, rows - 1);
+    return null;
+}
+function getAnimationProfile(actor) {
+    const key = [actor.id, actor.sprite, actor.spriteCols, actor.spriteRows].join(":");
+    const cached = profiles.get(key);
+    if (cached)
+        return cached;
+    const columns = Math.max(1, Math.trunc(actor.spriteCols));
+    const rows = Math.max(1, Math.trunc(actor.spriteRows));
+    const directionCount = Math.min(8, rows);
+    const specialAttackRow = fixedAttackRow(actor.id, rows);
+    const attackRows = Array.from({ length: directionCount }, function (_, direction) {
+        if (specialAttackRow !== null)
+            return specialAttackRow;
+        return direction;
+    });
+    const idleByDirection = attackRows.map(function (_, direction) { return idleClip(direction, columns); });
+    const attackByDirection = attackRows.map(function (row) { return makeClip(row, columns, 78); });
+    const castByDirection = attackRows.map(function (row, direction) {
+        if (actor.id === "mago") {
+            // As folhas do Mago têm quadros mágicos laterais e traseiros.
+            const castRow = direction === 0 ? 0 : direction === 4 ? 4 :
+                direction >= 5 ? Math.min(6, rows - 1) : Math.min(2, rows - 1);
+            return makeClip(castRow, columns, 105, Math.min(4, columns));
+        }
+        if (actor.id === "eldrath")
+            return makeClip(Math.min(4, rows - 1), columns, 96);
+        return makeClip(row, columns, 92, Math.min(5, columns));
+    });
+    const profile = {
+        actorId: actor.id,
+        source: actor.sprite,
+        columns: columns,
+        rows: rows,
+        idleByDirection: idleByDirection,
+        attackByDirection: attackByDirection,
+        castByDirection: castByDirection,
+        // Não há quadros próprios de hit/death nas folhas originais; o controlador
+        // aplica feedback temporário sem redesenhar nem substituir o personagem.
+        hit: null,
+        death: null,
+        hitDuration: 280,
+        deathDuration: 520,
+    };
+    profiles.set(key, profile);
+    return profile;
+}
+
+    },
+    'animations/animation-controller.js': function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.AnimationController = void 0;
+const sprite_sheet_js_1 = require("./sprite-sheet.js");
+const activeControllers = new Set();
+let frameRequest = 0;
+function scheduleFrame() {
+    if (frameRequest || activeControllers.size === 0)
+        return;
+    frameRequest = window.requestAnimationFrame(tick);
+}
+function tick(time) {
+    frameRequest = 0;
+    activeControllers.forEach(function (controller) { controller.update(time); });
+    scheduleFrame();
+}
+class AnimationController {
+    constructor(sprite, profile) {
+        this.clip = null;
+        this.state = "idle";
+        this.direction = 0;
+        this.frameIndex = 0;
+        this.lastFrameTime = 0;
+        this.loops = true;
+        this.dead = false;
+        this.disposed = false;
+        this.complete = null;
+        this.visualAnimation = null;
+        this.sprite = sprite;
+        this.profile = profile;
+        this.sheet = new sprite_sheet_js_1.SpriteSheet({
+            id: profile.actorId,
+            sprite: profile.source,
+            spriteCols: profile.columns,
+            spriteRows: profile.rows,
+        });
+        this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        void this.sheet.preload().catch(function () {
+            sprite.dataset.animationLoadError = "true";
+        });
+        this.playLoop("idle");
+    }
+    get element() { return this.sprite; }
+    update(time) {
+        if (this.disposed)
+            return;
+        if (!this.sprite.isConnected) {
+            this.destroy();
+            return;
+        }
+        if (!this.clip || (this.reducedMotion && this.loops))
+            return;
+        const interval = this.reducedMotion ? Math.max(45, this.clip.frameDuration * 0.7) : this.clip.frameDuration;
+        if (time - this.lastFrameTime < interval)
+            return;
+        this.lastFrameTime = time;
+        if (this.frameIndex + 1 < this.clip.frames.length) {
+            this.frameIndex += 1;
+        }
+        else if (this.loops) {
+            this.frameIndex = 0;
+        }
+        else {
+            this.finishOneShot();
+            return;
+        }
+        this.sheet.setFrame(this.sprite, this.clip.frames[this.frameIndex]);
+        this.sprite.dataset.animationFrame = String(this.frameIndex);
+    }
+    playOnce(state, target) {
+        if (this.dead || this.disposed)
+            return Promise.resolve();
+        this.cancelCurrentClip();
+        const direction = this.directionToward(target);
+        const options = state === "cast" ? this.profile.castByDirection : this.profile.attackByDirection;
+        const clip = options[direction] || options[0] || this.profile.idleByDirection[0];
+        return new Promise((resolve) => {
+            this.complete = resolve;
+            this.setClip(state, clip, direction, false);
+        });
+    }
+    playLoop(state, target = null) {
+        if (this.dead || this.disposed)
+            return;
+        this.cancelCurrentClip();
+        const direction = target ? this.directionToward(target) : this.direction;
+        const options = state === "idle" ? this.profile.idleByDirection : state === "cast" ? this.profile.castByDirection : this.profile.attackByDirection;
+        const clip = options[direction] || options[0];
+        if (clip)
+            this.setClip(state, clip, direction, true);
+    }
+    returnToIdle() {
+        if (this.dead || this.disposed)
+            return;
+        this.playLoop("idle");
+    }
+    setDeadPose() {
+        if (this.disposed)
+            return;
+        this.dead = true;
+        this.cancelCurrentClip();
+        this.sprite.dataset.animationState = "death";
+        this.sprite.classList.add("animation-dead");
+        activeControllers.delete(this);
+    }
+    async playHit() {
+        if (this.dead || this.disposed)
+            return;
+        this.cancelCurrentClip();
+        this.state = "hit";
+        this.sprite.dataset.animationState = "hit";
+        if (this.profile.hit) {
+            await this.playConfiguredOneShot("hit", this.profile.hit);
+        }
+        else {
+            const baseFilter = window.getComputedStyle(this.sprite).filter;
+            await this.playVisual([
+                { transform: "translateX(0)", filter: baseFilter },
+                { transform: "translateX(-6px)", filter: "brightness(2) saturate(.25) drop-shadow(0 0 8px rgba(255,85,75,.95))" },
+                { transform: "translateX(5px)", filter: "brightness(1.6) saturate(.45) drop-shadow(0 0 6px rgba(255,85,75,.7))" },
+                { transform: "translateX(0)", filter: baseFilter },
+            ], this.profile.hitDuration, "steps(2,end)");
+        }
+        if (!this.dead && !this.disposed)
+            this.returnToIdle();
+    }
+    async playDeath() {
+        if (this.dead || this.disposed)
+            return;
+        this.dead = true;
+        this.cancelCurrentClip();
+        this.state = "death";
+        this.sprite.dataset.animationState = "death";
+        if (this.profile.death) {
+            await this.playConfiguredOneShot("death", this.profile.death);
+        }
+        else {
+            const baseFilter = window.getComputedStyle(this.sprite).filter;
+            await this.playVisual([
+                { opacity: 1, transform: "translateY(0) scaleY(1)", filter: baseFilter },
+                { opacity: .35, transform: "translateY(6px) scaleY(.82)", filter: "grayscale(.7) " + baseFilter },
+                { opacity: .2, transform: "translateY(13px) scaleY(.58)", filter: "grayscale(1) " + baseFilter },
+            ], this.profile.deathDuration, "ease-in");
+        }
+        if (!this.disposed)
+            this.sprite.classList.add("animation-dead");
+        activeControllers.delete(this);
+    }
+    destroy() {
+        if (this.disposed)
+            return;
+        this.disposed = true;
+        this.cancelCurrentClip();
+        if (this.visualAnimation)
+            this.visualAnimation.cancel();
+        this.visualAnimation = null;
+        activeControllers.delete(this);
+        if (activeControllers.size === 0 && frameRequest) {
+            window.cancelAnimationFrame(frameRequest);
+            frameRequest = 0;
+        }
+    }
+    directionToward(target) {
+        if (!target || target === this.sprite)
+            return this.direction;
+        const sourceRect = this.sprite.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const dx = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
+        const dy = targetRect.top + targetRect.height / 2 - sourceRect.top - sourceRect.height / 2;
+        // As folhas usam down, down-left, left, up-left, up, up-right, right, down-right.
+        const direction = Math.round(Math.atan2(dx, dy) / (Math.PI / 4));
+        return (8 - direction) % 8;
+    }
+    setClip(state, clip, direction, loops) {
+        this.state = state;
+        this.direction = direction;
+        this.clip = clip;
+        this.frameIndex = 0;
+        this.lastFrameTime = 0;
+        this.loops = loops;
+        this.sprite.classList.remove("animation-dead");
+        this.sprite.dataset.animationState = state;
+        this.sheet.setFrame(this.sprite, clip.frames[0]);
+        this.sprite.dataset.animationFrame = "0";
+        if (this.reducedMotion && loops)
+            activeControllers.delete(this);
+        else {
+            activeControllers.add(this);
+            scheduleFrame();
+        }
+    }
+    finishOneShot() {
+        this.clip = null;
+        const resolve = this.complete;
+        this.complete = null;
+        if (!this.dead && !this.disposed)
+            this.returnToIdle();
+        if (resolve)
+            resolve();
+    }
+    cancelCurrentClip() {
+        this.clip = null;
+        if (this.visualAnimation)
+            this.visualAnimation.cancel();
+        this.visualAnimation = null;
+        if (this.complete)
+            this.complete();
+        this.complete = null;
+    }
+    playConfiguredOneShot(state, clip) {
+        return new Promise((resolve) => {
+            this.cancelCurrentClip();
+            this.complete = resolve;
+            this.setClip(state, clip, this.direction, false);
+        });
+    }
+    playVisual(keyframes, duration, easing) {
+        if (this.reducedMotion || typeof this.sprite.animate !== "function")
+            return Promise.resolve();
+        const animation = this.sprite.animate(keyframes, { duration: duration, easing: easing, fill: "forwards" });
+        this.visualAnimation = animation;
+        return animation.finished.catch(function () { }).then(() => {
+            if (this.visualAnimation === animation) {
+                animation.cancel();
+                this.visualAnimation = null;
+            }
+        });
+    }
+}
+exports.AnimationController = AnimationController;
 
     },
     'ui/main-scene.js': function (module, exports, require) {
@@ -4181,6 +4792,7 @@ renderFrame(performance.now());
 Object.defineProperty(exports, "__esModule", { value: true });
 const balanceamento_js_1 = require("../game/balanceamento.js");
 const jogo_js_1 = require("../game/jogo.js");
+const saves_js_1 = require("../game/saves.js");
 const CLASSE_POR_ID = {
     guerreiro: 'Guerreiro',
     paladino: 'Paladino',
@@ -4189,38 +4801,143 @@ const CLASSE_POR_ID = {
     barbaro: 'Barbaro',
     assassino: 'Assassino',
 };
-const ID_DA_CONTA = 'abismo-de-eldrath-local';
+const ID_CONTA_LEGADA = 'abismo-de-eldrath-local';
+let armazenamento = null;
+try {
+    armazenamento = window.localStorage;
+    armazenamento.getItem('abismo-de-eldrath:saves');
+}
+catch {
+    armazenamento = null;
+}
 let repositorio;
 try {
-    repositorio = new jogo_js_1.RepositorioLocalStorage(window.localStorage, 'abismo-de-eldrath:contas');
+    if (!armazenamento)
+        throw new Error('O armazenamento local não está disponível.');
+    repositorio = new jogo_js_1.RepositorioLocalStorage(armazenamento, 'abismo-de-eldrath:contas');
     repositorio.buscar('__teste_de_armazenamento__');
 }
 catch {
+    armazenamento = null;
     repositorio = new jogo_js_1.RepositorioEmMemoria();
 }
 const jogo = new jogo_js_1.Jogo(repositorio);
+const saves = new saves_js_1.SaveStore(armazenamento);
 const eventos = [];
 jogo.aoRegistrarEvento((evento) => eventos.push(evento));
+let campanhaAtiva = null;
+try {
+    if (jogo.temConta(ID_CONTA_LEGADA))
+        saves.migrateLegacyAccount(ID_CONTA_LEGADA);
+}
+catch { /* Uma falha de migração não apaga o save antigo. */ }
 function classeDoPersonagem(id) {
     const classe = CLASSE_POR_ID[id];
     if (!classe)
         throw new Error('Classe desconhecida: ' + id);
     return classe;
 }
-function garantirConta(personagens) {
+function garantirConta(idConta, personagens) {
     let conta;
     try {
-        conta = jogo.abrirConta(ID_DA_CONTA);
+        conta = jogo.abrirConta(idConta);
     }
     catch {
-        conta = jogo.criarConta(ID_DA_CONTA);
+        conta = jogo.criarConta(idConta);
     }
     const cadastrados = new Set(conta.personagens.map((personagem) => personagem.classe));
     personagens.forEach((personagem) => {
         const classe = classeDoPersonagem(personagem.id);
-        if (!cadastrados.has(classe))
-            jogo.cadastrarPersonagem(ID_DA_CONTA, classe, personagem.name);
+        if (!cadastrados.has(classe)) {
+            jogo.cadastrarPersonagem(idConta, classe, personagem.name);
+            cadastrados.add(classe);
+        }
     });
+}
+function activeCampaignData() {
+    if (!campanhaAtiva)
+        throw new Error('Carregue ou crie um jogo antes de iniciar a campanha.');
+    const profile = saves.getProfile(campanhaAtiva.profileId);
+    const campaign = profile.campaigns.find((item) => item.id === campanhaAtiva?.campaignId);
+    if (!campaign)
+        throw new Error('A campanha ativa não foi encontrada.');
+    return { profile, campaign };
+}
+function atualizarProgressoDaCampanha(estado) {
+    if (!campanhaAtiva)
+        return estado;
+    const { profile, campaign } = activeCampaignData();
+    const stage = estado.estagio?.atual ?? 1;
+    let accruedXp = campaign.accruedXp;
+    if (campaign.mode === 'masmorra' && stage > campaign.currentStage) {
+        for (let finishedStage = campaign.currentStage; finishedStage < stage; finishedStage += 1) {
+            accruedXp += balanceamento_js_1.PROGRESSAO.xpPorEstagioDaMasmorra[finishedStage - 1] || 0;
+        }
+    }
+    try {
+        saves.updateCampaign(profile.id, campaign.id, {
+            currentStage: stage,
+            totalStages: estado.estagio?.total ?? campaign.totalStages,
+            accruedXp,
+            status: estado.resultado ? 'completed' : 'in-progress',
+            result: estado.resultado?.motivo || '',
+        });
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        window.dispatchEvent(new CustomEvent('eldrath:save:error', { detail: { message } }));
+    }
+    return estado;
+}
+function createCampaign(profileId) {
+    const campaign = saves.createCampaign(profileId);
+    campanhaAtiva = { profileId, campaignId: campaign.id, accountId: campaign.accountId };
+    try {
+        jogo.criarConta(campaign.accountId);
+    }
+    catch (error) {
+        campanhaAtiva = null;
+        throw error;
+    }
+    return campaign;
+}
+function selectCampaign(profileId, campaignId) {
+    const profile = saves.getProfile(profileId);
+    const campaign = profile.campaigns.find((item) => item.id === campaignId);
+    if (!campaign)
+        throw new Error('A campanha selecionada não foi encontrada.');
+    campanhaAtiva = { profileId: profile.id, campaignId: campaign.id, accountId: campaign.accountId };
+    return campaign;
+}
+function exportSave(profileId) {
+    const profile = saves.getProfile(profileId);
+    const accounts = {};
+    profile.campaigns.forEach((campaign) => {
+        if (jogo.temConta(campaign.accountId))
+            accounts[campaign.accountId] = jogo.exportarConta(campaign.accountId);
+    });
+    return JSON.stringify((0, saves_js_1.createSaveArchive)(profile, accounts), null, 2);
+}
+function importSave(raw) {
+    const archive = saves_js_1.SaveStore.parseArchive(raw);
+    saves.canImportProfile(archive.profile);
+    const imported = {
+        ...archive.profile,
+        campaigns: archive.profile.campaigns.map((campaign) => ({
+            ...campaign,
+            accountId: `eldrath-save:${encodeURIComponent(archive.profile.id)}:${campaign.id}`,
+            selectedCharacterIds: [...campaign.selectedCharacterIds],
+        })),
+    };
+    imported.campaigns.forEach((campaign, index) => {
+        const source = archive.profile.campaigns[index];
+        const account = archive.accounts[source.accountId];
+        if (account)
+            jogo.importarConta(account, campaign.accountId);
+        else
+            jogo.criarConta(campaign.accountId);
+    });
+    return saves.importProfile(imported);
 }
 function sincronizarCatalogo() {
     const dados = window.EldrathGameData;
@@ -4258,19 +4975,39 @@ function sincronizarCatalogo() {
     });
 }
 function iniciarBatalha(config) {
+    const { profile, campaign } = activeCampaignData();
+    const resume = config.resume === true;
+    if (campaign.status === 'completed')
+        throw new Error('Essa campanha foi concluída. Crie uma nova campanha para jogar novamente.');
+    if (campaign.status === 'in-progress' && !resume)
+        throw new Error('Carregue a campanha em andamento ou crie uma nova campanha.');
+    if (resume && (!campaign.mode || campaign.mode !== config.mode))
+        throw new Error('O modo salvo não corresponde à campanha selecionada.');
+    const accountId = campaign.accountId;
     const personagens = config.characters;
-    garantirConta(personagens);
+    garantirConta(accountId, personagens);
     eventos.length = 0;
-    const selecionados = personagens.map((personagem) => ({ idConta: ID_DA_CONTA, classe: classeDoPersonagem(personagem.id) }));
+    const selecionados = personagens.map((personagem) => ({ idConta: accountId, classe: classeDoPersonagem(personagem.id) }));
+    const stage = resume ? campaign.currentStage : 1;
+    const accruedXp = resume ? campaign.accruedXp : 0;
+    saves.updateCampaign(profile.id, campaign.id, {
+        mode: config.mode,
+        selectedCharacterIds: personagens.map((personagem) => personagem.id),
+        currentStage: stage,
+        totalStages: config.mode === 'masmorra' ? 3 : 1,
+        accruedXp,
+        status: 'in-progress',
+        result: '',
+    });
     if (config.mode === 'duelo') {
         if (selecionados.length !== 2)
             throw new Error('O Duelo precisa de dois personagens.');
-        return jogo.iniciarDuelo(selecionados[0], selecionados[1], 'ia-atenta', 'jogador');
+        return atualizarProgressoDaCampanha(jogo.iniciarDuelo(selecionados[0], selecionados[1], 'ia-atenta', 'jogador'));
     }
     if (config.mode === 'raid')
-        return jogo.iniciarRaid(ID_DA_CONTA, selecionados.map((item) => item.classe), 'jogador');
+        return atualizarProgressoDaCampanha(jogo.iniciarRaid(accountId, selecionados.map((item) => item.classe), 'jogador'));
     if (config.mode === 'masmorra')
-        return jogo.iniciarMasmorra(ID_DA_CONTA, selecionados.map((item) => item.classe), 'jogador');
+        return atualizarProgressoDaCampanha(jogo.iniciarMasmorra(accountId, selecionados.map((item) => item.classe), 'jogador', stage, accruedXp));
     throw new Error('Modo de batalha desconhecido.');
 }
 const runtime = {
@@ -4291,10 +5028,19 @@ const runtime = {
             return { valid: false, message: error instanceof Error ? error.message : String(error) };
         }
     },
-    execute: (nome, alvoId) => jogo.executarAcao(nome, alvoId || null),
-    advanceAI: () => jogo.avancarTurnoIA(),
+    execute: (nome, alvoId) => atualizarProgressoDaCampanha(jogo.executarAcao(nome, alvoId || null)),
+    advanceAI: () => atualizarProgressoDaCampanha(jogo.avancarTurnoIA()),
     start: iniciarBatalha,
     synchronizeCatalog: sincronizarCatalogo,
+    savesArePersistent: () => saves.persistent,
+    listSaveProfiles: () => saves.listProfiles(),
+    getSaveProfile: (profileId) => saves.getProfile(profileId),
+    createSaveProfile: (nickname) => saves.createProfile(nickname),
+    createCampaign,
+    selectCampaign,
+    getActiveCampaign: () => campanhaAtiva ? { ...campanhaAtiva } : null,
+    exportSave,
+    importSave,
 };
 sincronizarCatalogo();
 window.EldrathGameRuntime = runtime;
@@ -4314,33 +5060,115 @@ window.addEventListener('eldrath:battle:requested', (event) => {
     'ui/combat-animations.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const animation_controller_js_1 = require("../animations/animation-controller.js");
+const animation_config_js_1 = require("../animations/animation-config.js");
+const sprite_sheet_js_1 = require("../animations/sprite-sheet.js");
+const EFFECT_METRICS = {
+    "effect-slash": { size: 54, duration: 420 },
+    "effect-impact": { size: 64, duration: 450 },
+    "effect-heal": { size: 80, duration: 900 },
+    "effect-arcane": { size: 34, duration: 520 },
+    "effect-ice": { size: 42, duration: 520 },
+    "effect-poison": { size: 72, duration: 560 },
+    "effect-bleed": { size: 58, duration: 480 },
+    "effect-stun": { size: 62, duration: 520 },
+    "effect-holy": { size: 72, duration: 620 },
+    "effect-ward": { size: 76, duration: 700 },
+    "effect-battlecry": { size: 100, duration: 620 },
+    "effect-spin": { size: 90, duration: 520 },
+    "effect-meteor": { size: 78, duration: 600 },
+};
 (function () {
     "use strict";
     const DATA = window.EldrathGameData;
-    const byId = new Map(DATA.characters.map(function (hero) { return [hero.id, hero]; }));
-    function setFrame(node, hero, row, column) {
-        const cols = hero.spriteCols || 6;
-        const rows = hero.spriteRows || 8;
-        node.style.backgroundImage = "url('" + encodeURI(hero.sprite) + "')";
-        node.style.backgroundSize = (cols * 100) + "% " + (rows * 100) + "%";
-        node.style.backgroundPosition = (cols === 1 ? 0 : column / (cols - 1) * 100) + "% " + (rows === 1 ? 0 : row / (rows - 1) * 100) + "%";
+    const heroes = new Map(DATA.characters.map(function (hero) { return [hero.id, hero]; }));
+    const controllers = new Map();
+    function controllerFor(node, actor) {
+        const existing = controllers.get(node);
+        if (existing && node.dataset.animationActor === actor.id)
+            return existing;
+        if (existing)
+            existing.destroy();
+        const controller = new animation_controller_js_1.AnimationController(node, (0, animation_config_js_1.getAnimationProfile)(actor));
+        node.dataset.animationActor = actor.id;
+        controllers.set(node, controller);
+        return controller;
     }
-    function animateFrames(node, hero, row, count, interval) {
-        let frame = 0;
-        setFrame(node, hero, row, frame);
-        const timer = window.setInterval(function () {
-            frame = (frame + 1) % Math.max(1, count);
-            setFrame(node, hero, row, frame);
-        }, interval || 90);
-        return function () {
-            window.clearInterval(timer);
-            setFrame(node, hero, 0, 0);
-        };
+    function attachHero(node, hero, defeated = false) {
+        const controller = controllerFor(node, hero);
+        if (defeated)
+            controller.setDeadPose();
+    }
+    function attachEnemy(node, enemy, defeated = false) {
+        const controller = controllerFor(node, enemy);
+        if (defeated)
+            controller.setDeadPose();
+    }
+    function release(root) {
+        controllers.forEach(function (controller, node) {
+            if (node === root || root.contains(node)) {
+                controller.destroy();
+                controllers.delete(node);
+            }
+        });
     }
     function getStage(source, target) {
         const stage = (source && source.closest(".flow-animation-scene, .flow-battle-board")) ||
             (target && target.closest(".flow-animation-scene, .flow-battle-board"));
         return stage instanceof HTMLElement ? stage : null;
+    }
+    function wait(milliseconds) {
+        return new Promise(function (resolve) { window.setTimeout(resolve, milliseconds); });
+    }
+    function normalizedActionName(actionName) {
+        return actionName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    }
+    function actionVisual(heroId, actionName) {
+        const name = normalizedActionName(actionName);
+        if (name.includes("bola de fogo"))
+            return "fireball";
+        if (name.includes("raio arcano"))
+            return "arcane";
+        if (name.includes("chuva de meteoros"))
+            return "meteor";
+        if (name.includes("raio de gelo"))
+            return "ice";
+        if (name.includes("cura") || name.includes("purificar"))
+            return "heal";
+        if (name.includes("luz sagrada") || name.includes("martelo do julgamento") || name.includes("chamado sagrado"))
+            return "holy";
+        if (name.includes("muralha") || name.includes("frenesi") || name.includes("intocavel") ||
+            name.includes("aura protetora") || name.includes("passo sombrio"))
+            return "ward";
+        if (name.includes("grito de guerra"))
+            return "battlecry";
+        if (name.includes("redemoinho"))
+            return "spin";
+        if (name.includes("venenada"))
+            return "poison";
+        if (name.includes("dilacerante"))
+            return "bleed";
+        if (name.includes("atordoante"))
+            return "stun";
+        return heroId === "mago" ? "fireball" : "slash";
+    }
+    function effectClass(visual) {
+        if (visual === "fireball")
+            return "effect-impact";
+        if (visual === "arcane" || visual === "ice" || visual === "poison" || visual === "bleed" ||
+            visual === "stun" || visual === "holy" || visual === "ward" || visual === "battlecry" ||
+            visual === "spin" || visual === "meteor" || visual === "heal")
+            return "effect-" + visual;
+        return "effect-slash";
+    }
+    function targetsIn(stage, selector, fallback) {
+        if (!stage)
+            return fallback ? [fallback] : [];
+        const targets = Array.from(stage.querySelectorAll(selector));
+        return targets.length ? targets : (fallback ? [fallback] : []);
+    }
+    function showEffects(stage, targets, className) {
+        targets.forEach(function (target) { placeEffect(stage, target, className); });
     }
     function placeEffect(stage, target, className) {
         if (!stage || !target)
@@ -4349,121 +5177,197 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const targetRect = target.getBoundingClientRect();
         const effect = document.createElement("span");
         effect.className = className;
-        effect.style.left = (targetRect.left - stageRect.left + targetRect.width / 2 - 30) + "px";
-        effect.style.top = (targetRect.top - stageRect.top + targetRect.height / 2 - 30) + "px";
+        const metrics = EFFECT_METRICS[className] || { size: 60, duration: 500 };
+        effect.style.left = (targetRect.left - stageRect.left + targetRect.width / 2 - metrics.size / 2) + "px";
+        effect.style.top = (targetRect.top - stageRect.top + targetRect.height / 2 - metrics.size / 2) + "px";
         stage.appendChild(effect);
-        window.setTimeout(function () { effect.remove(); }, 1100);
+        const cleanup = function () { effect.remove(); };
+        effect.addEventListener("animationend", cleanup, { once: true });
+        window.setTimeout(cleanup, metrics.duration + 80);
         return effect;
     }
-    function animateProjectile(stage, source, target) {
+    function dash(source, target, duration) {
+        if (!target || typeof source.animate !== "function")
+            return Promise.resolve();
+        const sourceRect = source.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const deltaX = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
+        const deltaY = targetRect.top + targetRect.height / 2 - sourceRect.top - sourceRect.height / 2;
+        const distance = Math.hypot(deltaX, deltaY);
+        if (distance < 1)
+            return Promise.resolve();
+        const sourceRadius = Math.hypot(sourceRect.width * .32, sourceRect.height * .24);
+        const targetRadius = Math.hypot(targetRect.width * .32, targetRect.height * .24);
+        const travel = Math.min(460, Math.max(0, distance - sourceRadius - targetRadius));
+        if (travel < 1)
+            return Promise.resolve();
+        const offsetX = deltaX / distance * travel;
+        const offsetY = deltaY / distance * travel;
+        const offset = "translate(" + offsetX + "px, " + offsetY + "px)";
+        const movement = source.animate([
+            { transform: "translate(0, 0)" },
+            { transform: offset, offset: .58 },
+            { transform: "translate(0, 0)" },
+        ], { duration: duration, easing: "cubic-bezier(.2,.72,.22,1)" });
+        return movement.finished.catch(function () { }).then(function () { });
+    }
+    function animateProjectile(stage, source, target, projectileClass = "effect-fireball", impactClass = "effect-impact") {
         return new Promise(function (resolve) {
-            if (!stage || !source || !target) {
+            if (!stage) {
                 resolve();
                 return;
             }
             const stageRect = stage.getBoundingClientRect();
             const fromRect = source.getBoundingClientRect();
             const toRect = target.getBoundingClientRect();
-            const fromX = fromRect.left - stageRect.left + fromRect.width * 0.68;
-            const fromY = fromRect.top - stageRect.top + fromRect.height * 0.36;
-            const toX = toRect.left - stageRect.left + toRect.width * 0.47;
-            const toY = toRect.top - stageRect.top + toRect.height * 0.43;
+            const fromX = fromRect.left - stageRect.left + fromRect.width * .68;
+            const fromY = fromRect.top - stageRect.top + fromRect.height * .36;
+            const toX = toRect.left - stageRect.left + toRect.width * .47;
+            const toY = toRect.top - stageRect.top + toRect.height * .43;
+            const projectileSize = projectileClass === "effect-fireball" ? 24 : projectileClass === "effect-ice" ? 42 :
+                projectileClass === "effect-poison-projectile" ? 26 : 34;
             const fireball = document.createElement("span");
-            fireball.className = "effect-fireball";
-            fireball.style.left = (fromX - 12) + "px";
-            fireball.style.top = (fromY - 12) + "px";
+            fireball.className = projectileClass;
+            fireball.style.left = (fromX - projectileSize / 2) + "px";
+            fireball.style.top = (fromY - projectileSize / 2) + "px";
             stage.appendChild(fireball);
-            const movement = fireball.animate([
-                { transform: "translate(0, 0) scale(.72)" },
-                { transform: "translate(" + (toX - fromX) + "px, " + (toY - fromY) + "px) scale(1.2)" }
-            ], { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 350 : 760, easing: "linear", fill: "forwards" });
-            movement.onfinish = function () {
+            const finish = function () {
                 fireball.remove();
-                placeEffect(stage, target, "effect-impact");
+                placeEffect(stage, target, impactClass);
                 resolve();
             };
+            if (typeof fireball.animate !== "function") {
+                window.setTimeout(finish, 760);
+                return;
+            }
+            const movement = fireball.animate([
+                { transform: "translate(0, 0) scale(.72)" },
+                { transform: "translate(" + (toX - fromX) + "px, " + (toY - fromY) + "px) scale(1.2)" },
+            ], { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 350 : 760, easing: "linear", fill: "forwards" });
+            movement.onfinish = finish;
             movement.oncancel = function () { fireball.remove(); resolve(); };
         });
     }
-    async function play(heroId, source, target) {
-        const hero = byId.get(heroId);
+    async function play(heroId, source, target, actionName = "") {
+        const hero = heroes.get(heroId);
         if (!hero || !source)
             return false;
+        const controller = controllerFor(source, hero);
         const stage = getStage(source, target);
-        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const duration = reduced ? 350 : 880;
-        if (hero.id === "mago") {
-            const stopFrames = animateFrames(source, hero, 2, Math.min(6, hero.spriteCols), 95);
-            await new Promise(function (resolve) { window.setTimeout(resolve, reduced ? 90 : 230); });
-            await animateProjectile(stage, source, target);
-            stopFrames();
-            return true;
-        }
         const targetUnit = target && target.closest(".flow-battle-unit, .demo-unit");
         const targetIsAlly = targetUnit instanceof HTMLElement && targetUnit.classList.contains("hero");
-        if (hero.id === "curandeiro" && targetIsAlly) {
-            const stopFrames = animateFrames(source, hero, 2, Math.min(6, hero.spriteCols), 115);
-            await new Promise(function (resolve) { window.setTimeout(resolve, reduced ? 180 : 420); });
-            let ally = null;
-            if (stage) {
-                const allies = Array.from(stage.querySelectorAll(".flow-battle-unit.hero .hero-sprite, .demo-unit.hero .hero-sprite"));
-                ally = target && allies.includes(target) ? target : source;
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const visual = actionVisual(heroId, actionName);
+        const holyProjectile = visual === "holy" && hero.id === "curandeiro" && normalizedActionName(actionName).includes("luz sagrada");
+        if (visual === "fireball" || visual === "arcane" || visual === "ice" || holyProjectile) {
+            controller.playLoop("cast", target);
+            if (target) {
+                await wait(reduced ? 90 : 230);
+                const projectileClass = visual === "fireball" ? "effect-fireball" : holyProjectile ? "effect-holy-projectile" : "effect-" + visual;
+                await animateProjectile(stage, source, target, projectileClass);
             }
-            placeEffect(stage, ally, "effect-heal");
-            await new Promise(function (resolve) { window.setTimeout(resolve, reduced ? 120 : 380); });
-            stopFrames();
+            else {
+                await controller.playOnce("cast", target);
+            }
+            controller.returnToIdle();
             return true;
         }
-        const stopFrames = animateFrames(source, hero, 1, Math.min(6, hero.spriteCols), 82);
-        let offset = 190;
-        if (target) {
-            const sourceRect = source.getBoundingClientRect();
-            const targetRect = target.getBoundingClientRect();
-            const delta = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
-            const direction = delta >= 0 ? 1 : -1;
-            offset = direction * Math.max(70, Math.min(460, Math.abs(delta) - targetRect.width * 0.45));
+        if (visual === "meteor") {
+            controller.playLoop("cast", target);
+            await wait(reduced ? 80 : 220);
+            const targets = targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target);
+            showEffects(stage, targets, "effect-meteor");
+            controller.returnToIdle();
+            return true;
         }
-        const motion = source.animate([
-            { transform: "translateX(0)" },
-            { transform: "translateX(" + offset + "px)", offset: .58 },
-            { transform: "translateX(0)" }
-        ], { duration: duration, easing: "cubic-bezier(.2,.72,.22,1)" });
-        await new Promise(function (resolve) { window.setTimeout(function () { placeEffect(stage, target, "effect-slash"); resolve(); }, reduced ? 90 : duration * .48); });
-        await motion.finished.catch(function () { });
-        stopFrames();
+        if (visual === "heal" || (hero.id === "curandeiro" && targetIsAlly)) {
+            await controller.playOnce("cast", target);
+            const recipients = normalizedActionName(actionName).includes("grupo")
+                ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", target)
+                : (target ? [target] : [source]);
+            showEffects(stage, recipients, "effect-heal");
+            return true;
+        }
+        if (visual === "ward" || visual === "battlecry") {
+            await controller.playOnce("cast", target || source);
+            if (visual === "battlecry") {
+                placeEffect(stage, source, "effect-battlecry");
+                showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-impact");
+            }
+            else {
+                const recipients = normalizedActionName(actionName).includes("aura protetora")
+                    ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", source)
+                    : [source];
+                showEffects(stage, recipients, "effect-ward");
+            }
+            return true;
+        }
+        if (visual === "spin") {
+            await controller.playOnce("attack", target);
+            placeEffect(stage, source, "effect-spin");
+            showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-slash");
+            return true;
+        }
+        const movementDuration = reduced ? 350 : 880;
+        const impactClass = effectClass(visual);
+        const movement = dash(source, target, movementDuration);
+        const impact = wait(movementDuration * .58).then(function () { placeEffect(stage, target, impactClass); });
+        await Promise.all([controller.playOnce("attack", target), movement, impact]);
         return true;
     }
-    async function playEnemy(source, target) {
+    async function playEnemy(source, target, enemy) {
         if (!source || !target)
             return false;
-        const stage = getStage(source, target);
+        const controller = controllerFor(source, enemy);
         const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const sourceRect = source.getBoundingClientRect();
-        const targetRect = target.getBoundingClientRect();
-        const delta = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
-        const offset = (delta >= 0 ? 1 : -1) * Math.max(42, Math.min(280, Math.abs(delta) - targetRect.width * .4));
-        const movement = source.animate([
-            { transform: "translateX(0)" },
-            { transform: "translateX(" + offset + "px)" },
-            { transform: "translateX(0)" }
-        ], { duration: reduced ? 300 : 620, easing: "cubic-bezier(.2,.72,.22,1)" });
-        await new Promise(function (resolve) { window.setTimeout(function () { placeEffect(stage, target, "effect-impact"); resolve(); }, reduced ? 100 : 300); });
-        await movement.finished.catch(function () { });
+        const stage = getStage(source, target);
+        if (enemy.id === "eldrath" || enemy.id === "aranha") {
+            await controller.playOnce("attack", target);
+            await wait(reduced ? 90 : 180);
+            await animateProjectile(stage, source, target, enemy.id === "eldrath" ? "effect-fireball" : "effect-poison-projectile", enemy.id === "eldrath" ? "effect-impact" : "effect-poison");
+            return true;
+        }
+        const movementDuration = reduced ? 300 : 620;
+        const movement = dash(source, target, movementDuration);
+        const impact = wait(movementDuration * .58).then(function () { placeEffect(stage, target, "effect-impact"); });
+        await Promise.all([controller.playOnce("attack", target), movement, impact]);
         return true;
+    }
+    function playHit(node) {
+        const controller = controllers.get(node);
+        return controller ? controller.playHit() : Promise.resolve();
+    }
+    function playDeath(node) {
+        const controller = controllers.get(node);
+        return controller ? controller.playDeath() : Promise.resolve();
+    }
+    function setFrame(node, actor, row, column) {
+        new sprite_sheet_js_1.SpriteSheet(actor).setFrame(node, { row: row, column: column });
     }
     function createSprite(hero, className = "hero-sprite") {
         const sprite = document.createElement("div");
         sprite.className = className + (hero.spriteCols === 12 ? " cols-12" : "");
-        setFrame(sprite, hero, 0, 0);
+        attachHero(sprite, hero);
         return sprite;
     }
-    window.EldrathCombatAnimations = { play: play, playEnemy: playEnemy, createSprite: createSprite, setFrame: setFrame };
+    window.EldrathCombatAnimations = {
+        attachHero: attachHero,
+        attachEnemy: attachEnemy,
+        release: release,
+        play: play,
+        playEnemy: playEnemy,
+        playHit: playHit,
+        playDeath: playDeath,
+        createSprite: createSprite,
+        setFrame: setFrame,
+    };
 }());
 
     },
     'ui/navigation.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const saves_js_1 = require("../game/saves.js");
 (function () {
     "use strict";
     const DATA = window.EldrathGameData;
@@ -4486,7 +5390,11 @@ Object.defineProperty(exports, "__esModule", { value: true });
         battleState: null,
         battleBusy: false,
         battleError: "",
-        battleCommand: "attack"
+        saveError: "",
+        battleCommand: "attack",
+        profileId: null,
+        campaignId: null,
+        resumeCampaign: false
     };
     function esc(value) {
         return String(value == null ? "" : value)
@@ -4517,7 +5425,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
         return "<div class='hero-sprite" + (hero.spriteCols === 12 ? " cols-12" : "") + " " + (extraClass || "") + "' data-hero-sprite='" + esc(hero.id) + "' aria-label='" + esc(hero.name) + "'></div>";
     }
     function enemySprite(enemy, extraClass = "") {
-        return "<div class='enemy-sprite" + (enemy.spriteCols === 12 ? " cols-12" : "") + (enemy.spriteRows === 16 ? " rows-16" : "") + " " + (extraClass || "") + "' data-enemy-sprite='" + esc(enemy.id) + "' aria-label='" + esc(enemy.name) + "'></div>";
+        return "<div class='enemy-sprite" + (enemy.spriteCols === 12 ? " cols-12" : "") + " " + (extraClass || "") + "' data-enemy-sprite='" + esc(enemy.id) + "' aria-label='" + esc(enemy.name) + "'></div>";
     }
     function image(src, alt, className = "") {
         const loading = className.split(/\s+/).includes("board-bg") ? "eager" : "lazy";
@@ -4581,6 +5489,80 @@ Object.defineProperty(exports, "__esModule", { value: true });
             "<div class='flow-body'><div class='flow-wrap'><h2 class='flow-page-title'>ESCOLHA SEU DESAFIO</h2>" +
             "<p class='flow-lead'>Leia as regras, a equipe exigida e as condições antes de entrar na jornada.</p><div class='flow-mode-grid'>" + cards + "</div></div></div>";
     }
+    function formatSaveDate(value) {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? "Data indisponível" : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+    }
+    function renderProfiles() {
+        const runtime = window.EldrathGameRuntime;
+        let profiles = [];
+        let storageError = "";
+        try {
+            profiles = runtime.listSaveProfiles();
+        }
+        catch (error) {
+            storageError = error instanceof Error ? error.message : String(error);
+        }
+        const cards = profiles.map(function (profile) {
+            const latest = profile.campaigns.slice().sort(function (a, b) { return b.updatedAt.localeCompare(a.updatedAt); })[0];
+            return "<article class='flow-save-profile'><div><h3>" + esc(profile.nickname) + "</h3><p>" + profile.campaigns.length + (profile.campaigns.length === 1 ? " campanha" : " campanhas") +
+                " · salvo em " + esc(latest ? formatSaveDate(latest.updatedAt) : formatSaveDate(profile.updatedAt)) + "</p></div><button type='button' class='flow-btn gold' data-action='open-profile' data-id='" + esc(profile.id) + "'>ABRIR</button></article>";
+        }).join("");
+        return header("CARREGAR JOGO", "PERFIS SALVOS") +
+            "<div class='flow-body'><div class='flow-wrap flow-save-wrap'><h2 class='flow-page-title'>ESCOLHA SEU APELIDO</h2>" +
+            "<p class='flow-lead'>Cada apelido guarda seus próprios personagens e campanhas neste navegador.</p>" +
+            (storageError ? "<div class='flow-error'>" + esc(storageError) + "</div>" : "") +
+            (!runtime.savesArePersistent() ? "<div class='flow-save-notice'>O armazenamento persistente não está disponível; este progresso será mantido apenas enquanto a página estiver aberta.</div>" : "") +
+            (state.message ? "<div class='flow-save-notice'>" + esc(state.message) + "</div>" : "") +
+            (profiles.length ? "<div class='flow-save-list'>" + cards + "</div>" : "<div class='flow-empty'>Ainda não há jogos salvos. Crie um novo jogo para começar.</div>") +
+            "<div class='flow-save-actions'><button type='button' class='flow-btn gold' data-action='new-profile'>CRIAR NOVO JOGO</button>" +
+            "<button type='button' class='flow-btn secondary' data-action='trigger-import'>IMPORTAR SAVE</button>" +
+            "<input id='save-import-file' class='flow-file-input' type='file' accept='.json,application/json' aria-label='Selecionar arquivo de save'>" +
+            "</div><p class='flow-save-note'>Os saves ficam neste navegador e dispositivo. O apelido identifica o save e não é protegido por senha.</p></div></div>";
+    }
+    function renderNewProfile() {
+        return header("NOVO JOGO", "CRIE SEU PERFIL LOCAL") +
+            "<div class='flow-body'><div class='flow-wrap flow-save-wrap'><section class='flow-panel flow-save-form-panel'>" +
+            "<h2 class='flow-section-title'>ESCOLHA UM APELIDO</h2><p class='flow-detail-copy'>Seu apelido será o ID do perfil. Você poderá criar várias campanhas dentro dele.</p>" +
+            (state.message ? "<div class='flow-error'>" + esc(state.message) + "</div>" : "") +
+            "<form id='new-profile-form' class='flow-save-form'><label for='nickname-input'>APELIDO</label><input id='nickname-input' name='nickname' maxlength='24' autocomplete='nickname' required placeholder='Ex.: Eldrath' autofocus>" +
+            "<button type='submit' class='flow-btn gold'>CRIAR PERFIL E JOGAR</button></form></section></div></div>";
+    }
+    function renderCampaignCard(campaign) {
+        const mode = campaign.mode ? DATA.modes[campaign.mode].name : "Nova campanha";
+        const stage = campaign.mode === "masmorra" ? "Estágio " + campaign.currentStage + "/" + campaign.totalStages : (campaign.mode ? "Encontro" : "Ainda não iniciada");
+        const status = campaign.status === "completed" ? "Concluída" : campaign.status === "in-progress" ? "Em andamento" : "Nova";
+        const action = campaign.status === "completed" ? "<span class='flow-save-completed'>CONCLUÍDA</span>" :
+            "<button type='button' class='flow-btn gold' data-action='continue-campaign' data-id='" + esc(campaign.id) + "'>" + (campaign.mode ? "CONTINUAR" : "PREPARAR") + "</button>";
+        return "<article class='flow-save-campaign'><div class='flow-save-campaign-copy'><h3>" + esc(mode) + "</h3><p>" + esc(stage) + " · " + status + "</p><p>Salvo em " + esc(formatSaveDate(campaign.updatedAt)) + "</p>" +
+            (campaign.result ? "<p class='flow-save-result'>" + esc(campaign.result) + "</p>" : "") + "</div>" + action + "</article>";
+    }
+    function renderCampaigns() {
+        if (!state.profileId)
+            return renderProfiles();
+        const runtime = window.EldrathGameRuntime;
+        let profile;
+        try {
+            profile = runtime.getSaveProfile(state.profileId);
+        }
+        catch (error) {
+            state.message = error instanceof Error ? error.message : String(error);
+            state.screen = "profiles";
+            return renderProfiles();
+        }
+        const latest = profile.campaigns.filter(function (campaign) { return campaign.status !== "completed"; })
+            .slice().sort(function (a, b) { return b.updatedAt.localeCompare(a.updatedAt); })[0];
+        const latestButton = latest ? "<button type='button' class='flow-btn secondary' data-action='continue-campaign' data-id='" + esc(latest.id) + "'>CONTINUAR MAIS RECENTE</button>" : "";
+        const campaignCards = profile.campaigns.slice().sort(function (a, b) { return b.updatedAt.localeCompare(a.updatedAt); })
+            .map(renderCampaignCard).join("");
+        return header("JOGOS DE " + profile.nickname.toUpperCase(), "PERFIL · " + profile.campaigns.length + (profile.campaigns.length === 1 ? " CAMPANHA" : " CAMPANHAS")) +
+            "<div class='flow-body'><div class='flow-wrap flow-save-wrap'><h2 class='flow-page-title'>SUAS CAMPANHAS</h2>" +
+            (state.message ? "<div class='flow-save-notice'>" + esc(state.message) + "</div>" : "") +
+            (campaignCards || "<div class='flow-empty'>Este perfil ainda não tem campanhas.</div>") +
+            "<div class='flow-save-actions'><button type='button' class='flow-btn gold' data-action='create-campaign' data-id='" + esc(profile.id) + "'>NOVA CAMPANHA</button>" + latestButton +
+            "<button type='button' class='flow-btn secondary' data-action='export-save' data-id='" + esc(profile.id) + "'>EXPORTAR SAVE</button></div>" +
+            "<p class='flow-save-note'>Cada campanha tem progresso e personagens próprios. Os dados não são sincronizados entre dispositivos.</p></div></div>";
+    }
     function renderMaps() {
         const mode = currentMode();
         if (!mode)
@@ -4611,7 +5593,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
         }
         const selected = state.mapId ? DATA.maps[state.mapId] : null;
         return header("SELEÇÃO DO MAPA", "ETAPA 2 · " + mode.name.toUpperCase()) +
-            "<div class='flow-body'><div class='flow-wrap'><h2 class='flow-page-title'>" + esc(mode.id === "masmorra" ? "ESCOLHA UMA MASMORRA" : "CENÁRIO DO MODO") + "</h2>" +
+            "<div class='flow-body flow-body-maps flow-body-maps-" + esc(mode.id) + "'><div class='flow-wrap flow-wrap-maps'><h2 class='flow-page-title'>" + esc(mode.id === "masmorra" ? "ESCOLHA UMA MASMORRA" : "CENÁRIO DO MODO") + "</h2>" +
             "<p class='flow-lead'>" + esc(mode.id === "masmorra" ? "A Cripta Sombria está disponível. O segundo espaço fica reservado para uma região futura." : "Este modo usa o cenário original indicado abaixo.") + "</p>" +
             "<div class='flow-map-grid'>" + cards + "</div><div class='flow-action-row'><span class='flow-hint'>" + esc(selected ? "Mapa selecionado: " + selected.name : "Selecione um mapa para continuar.") + "</span>" +
             "<button type='button' class='flow-btn gold' data-action='continue-maps' " + (selected && selected.available ? "" : "disabled") + ">CONTINUAR</button></div></div></div>";
@@ -4734,15 +5716,21 @@ Object.defineProperty(exports, "__esModule", { value: true });
     }
     function formationPoint(teamIndex, index, total, boss) {
         if (state.modeId === "duelo")
-            return teamIndex === 0 ? [22, 29] : [68, 29];
+            return teamIndex === 0 ? [30, 16] : [70, 16];
+        if (state.modeId === "masmorra") {
+            const dungeonHeroes = [[30, 45], [30, 14]];
+            const dungeonEnemies = [[70, 45], [70, 14]];
+            const positions = teamIndex === 0 ? dungeonHeroes : dungeonEnemies;
+            return positions[Math.min(index, positions.length - 1)];
+        }
         if (teamIndex === 0) {
-            const raidHeroes = [[32, 54], [32, 43], [32, 32], [32, 23]];
+            const raidHeroes = [[25, 57], [44, 57], [25, 23], [44, 23]];
             const pair = [[29, 43], [38, 26]];
             const solo = [[32, 34]];
             return (total >= 4 ? raidHeroes : total === 2 ? pair : solo)[Math.min(index, total >= 4 ? 3 : total === 2 ? 1 : 0)];
         }
         if (boss)
-            return [65, 37];
+            return state.modeId === "raid" ? [72, 29] : [65, 37];
         if (total >= 4) {
             const enemies = [[54, 48], [60, 36], [66, 24], [72, 12]];
             return enemies[Math.min(index, enemies.length - 1)];
@@ -4759,7 +5747,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const isBoss = normalizedType.includes("guardiao") || normalizedType.includes("chefe da raid");
         const isRival = state.modeId === "duelo" && teamIndex === 1;
         const [left, bottom] = formationPoint(teamIndex, index, total, isBoss);
-        const scale = isBoss ? 1.04 : 0.9 + (100 - bottom) * 0.001;
+        const scale = isBoss ? 1.08 : state.modeId === "duelo" ? 1.12 : 1.08 + (100 - bottom) * 0.001;
         const hp = Math.max(0, Math.min(100, unit.vidaMaxima ? unit.vida / unit.vidaMaxima * 100 : 0));
         const classes = "flow-battle-unit " + teamClass + (isRival ? " rival" : "") + (isBoss ? " boss" : "") +
             (unit.ehDaVez ? " is-active" : "") + (!unit.estaVivo ? " is-defeated" : "");
@@ -4771,6 +5759,16 @@ Object.defineProperty(exports, "__esModule", { value: true });
             "<div class='unit-hud'><span class='unit-name'>" + esc(unit.nome) + "</span>" +
             "<span class='unit-health-bar' role='progressbar' aria-label='Vida de " + esc(unit.nome) + "' aria-valuemin='0' aria-valuemax='" + unit.vidaMaxima + "' aria-valuenow='" + unit.vida + "'><i></i></span></div>" +
             "<div class='unit-sprite'>" + sprite + "</div></div>";
+    }
+    function battleMapCleanupMarkup(mapId, mapImage) {
+        if (mapId !== "cripta")
+            return "";
+        const source = esc(asset(mapImage));
+        const patch = function (className) {
+            return "<div class='flow-map-cleanup-patch " + className + "'><img src='" + source + "' alt='' aria-hidden='true' draggable='false' loading='eager'></div>";
+        };
+        return "<div class='flow-map-cleanup' aria-hidden='true'>" +
+            patch("patch-legacy-hud") + patch("patch-static-guardian") + patch("patch-static-party") + "</div>";
     }
     function battleActionMarkup(action) {
         const needsTarget = action.tipoAlvo === "inimigo" || action.tipoAlvo === "aliado";
@@ -4828,14 +5826,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const party = engineState ? (mode.id === "duelo" ? engineState.equipes.flatMap(function (team) { return team.membros; }) : engineState.equipes[0].membros) : [];
         const partyMarkup = party.map(partyCardMarkup).join("");
         const partyColumns = Math.max(1, party.length);
-        const errorNotice = state.battleError ? "<div class='flow-battle-notice error-notice'>" + esc(state.battleError) + "</div>" : "";
+        const errorNotice = state.battleError ? "<div class='flow-battle-notice error-notice'>" + esc(state.battleError) + "</div>" :
+            (state.saveError ? "<div class='flow-battle-notice error-notice'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "");
         return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—")) +
             "<main class='flow-body flow-body-battle'><div class='flow-wrap flow-wrap-battle'>" +
-            "<div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + "'>" + image(map.image, map.name, "board-bg") + unitMarkup +
+            "<div class='flow-battle-stage'><div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + ";--arena-inverse-ratio:" + (map.height / map.width) + "'>" + image(map.image, map.name, "board-bg") + battleMapCleanupMarkup(map.id, map.image) + unitMarkup +
             "<div class='flow-battle-top-info'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
             "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span><button type='button' class='flow-small-btn secondary' data-action='back-menu'>MENU</button></div>" +
             errorNotice + (engineState && engineState.avisos.length ? "<div class='flow-battle-warnings on-board'>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "") +
-            "<section class='flow-battle-hud' aria-label='Painel de combate'><div class='flow-hud-main'>" +
+            "</div></div><section class='flow-battle-hud' aria-label='Painel de combate'><div class='flow-hud-main'>" +
             "<nav class='flow-command-menu' aria-label='Comandos de combate'><span class='flow-command-caption'>COMANDOS</span>" +
             battleCommandButton("attack", "ATAQUE", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) +
             battleCommandButton("actions", "AÇÕES", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) + "</nav>" +
@@ -4850,8 +5849,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
             if (!isCharacterId(heroId))
                 return;
             const hero = heroById(heroId);
-            if (hero)
+            if (!hero)
+                return;
+            const unit = node.closest(".flow-battle-unit");
+            if (unit || node.closest(".demo-unit")) {
+                window.EldrathCombatAnimations.attachHero(node, hero, !!unit && unit.classList.contains("is-defeated"));
+            }
+            else {
                 window.EldrathCombatAnimations.setFrame(node, hero, 0, 0);
+            }
         });
         root.querySelectorAll("[data-enemy-sprite]").forEach(function (node) {
             const enemyId = node.getAttribute("data-enemy-sprite");
@@ -4860,13 +5866,18 @@ Object.defineProperty(exports, "__esModule", { value: true });
             const enemy = enemyById(enemyId);
             if (!enemy)
                 return;
-            node.style.backgroundImage = "url('" + asset(enemy.sprite) + "')";
-            node.style.backgroundSize = (enemy.spriteCols * 100) + "% " + (enemy.spriteRows * 100) + "%";
-            node.style.backgroundPosition = "0 0";
+            const unit = node.closest(".flow-battle-unit");
+            if (unit || node.closest(".demo-unit")) {
+                window.EldrathCombatAnimations.attachEnemy(node, enemy, !!unit && unit.classList.contains("is-defeated"));
+            }
+            else {
+                window.EldrathCombatAnimations.setFrame(node, enemy, 0, 0);
+            }
         });
     }
     function render() {
         if (state.screen === "menu") {
+            window.EldrathCombatAnimations.release(flow);
             flow.classList.remove("is-open");
             sceneFrame.classList.remove("navigation-active");
             return;
@@ -4874,6 +5885,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
         sceneFrame.classList.add("navigation-active");
         flow.classList.add("is-open");
         let markup = "";
+        if (state.screen === "profiles")
+            markup = renderProfiles();
+        if (state.screen === "new-profile")
+            markup = renderNewProfile();
+        if (state.screen === "campaigns")
+            markup = renderCampaigns();
         if (state.screen === "modes")
             markup = renderModes();
         if (state.screen === "maps")
@@ -4884,13 +5901,19 @@ Object.defineProperty(exports, "__esModule", { value: true });
             markup = renderPreparation();
         if (state.screen === "battle")
             markup = renderBattle();
+        window.EldrathCombatAnimations.release(flow);
         flow.innerHTML = markup;
         hydrateSprites(flow);
+        bindSaveInputs();
     }
     function goBack() {
         state.message = "";
-        if (state.screen === "modes")
+        if (state.screen === "profiles")
             state.screen = "menu";
+        else if (state.screen === "new-profile" || state.screen === "campaigns")
+            state.screen = "profiles";
+        else if (state.screen === "modes")
+            state.screen = state.profileId ? "campaigns" : "profiles";
         else if (state.screen === "maps")
             state.screen = "modes";
         else if (state.screen === "characters")
@@ -4935,12 +5958,131 @@ Object.defineProperty(exports, "__esModule", { value: true });
         state.battleState = null;
         state.battleBusy = false;
         state.battleError = "";
+        state.saveError = "";
         state.battleCommand = "attack";
         render();
-        const config = buildBattleConfig();
+        const config = { ...buildBattleConfig(), resume: state.resumeCampaign };
         window.dispatchEvent(new CustomEvent("eldrath:battle:requested", { detail: config }));
     }
-    async function runAnimation(heroId, preview, actorId, targetId) {
+    function continueCampaign(campaignId) {
+        if (!state.profileId || !campaignId)
+            return;
+        try {
+            const campaign = window.EldrathGameRuntime.selectCampaign(state.profileId, campaignId);
+            state.campaignId = campaign.id;
+            state.message = "";
+            if (campaign.status === "completed") {
+                state.message = "Esta campanha foi concluída. Crie uma nova para começar outra jornada.";
+                render();
+                return;
+            }
+            if (!campaign.mode) {
+                state.modeId = null;
+                state.mapId = null;
+                state.selectedHeroIds = [];
+                state.resumeCampaign = false;
+                state.screen = "modes";
+                render();
+                return;
+            }
+            state.modeId = campaign.mode;
+            state.mapId = DATA.modes[campaign.mode].mapId;
+            state.selectedHeroIds = campaign.selectedCharacterIds.filter(isCharacterId);
+            state.resumeCampaign = campaign.status === "in-progress";
+            if (state.selectedHeroIds.length === DATA.modes[campaign.mode].slots && isTeamValid()) {
+                beginBattle();
+                return;
+            }
+            state.screen = "characters";
+            render();
+        }
+        catch (error) {
+            state.message = error instanceof Error ? error.message : String(error);
+            state.screen = "campaigns";
+            render();
+        }
+    }
+    function exportProfileSave(profileId) {
+        if (!profileId)
+            return;
+        try {
+            const raw = window.EldrathGameRuntime.exportSave(profileId);
+            const profile = window.EldrathGameRuntime.getSaveProfile(profileId);
+            const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+            const anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = "eldrath-" + (0, saves_js_1.normalizeNickname)(profile.nickname).replace(/[^a-z0-9_-]+/g, "-") + ".json";
+            anchor.click();
+            window.setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+            state.message = "Save exportado.";
+        }
+        catch (error) {
+            state.message = error instanceof Error ? error.message : String(error);
+        }
+        render();
+    }
+    function bindSaveInputs() {
+        const form = flow.querySelector("#new-profile-form");
+        if (form)
+            form.addEventListener("submit", function (event) {
+                event.preventDefault();
+                const input = form.querySelector("#nickname-input");
+                if (!input)
+                    return;
+                const nickname = input.value.normalize("NFKC").trim();
+                try {
+                    const profile = window.EldrathGameRuntime.createSaveProfile(nickname);
+                    const campaign = window.EldrathGameRuntime.createCampaign(profile.id);
+                    state.profileId = profile.id;
+                    state.campaignId = campaign.id;
+                    state.modeId = null;
+                    state.mapId = null;
+                    state.selectedHeroIds = [];
+                    state.resumeCampaign = false;
+                    state.message = "";
+                    state.screen = "modes";
+                    render();
+                }
+                catch (error) {
+                    const existing = window.EldrathGameRuntime.listSaveProfiles().find(function (profile) {
+                        return profile.id === (0, saves_js_1.normalizeNickname)(nickname);
+                    });
+                    if (existing) {
+                        state.profileId = existing.id;
+                        state.message = "Esse apelido já existe. O perfil foi carregado; escolha uma campanha ou crie outra.";
+                        state.screen = "campaigns";
+                    }
+                    else {
+                        state.message = error instanceof Error ? error.message : String(error);
+                    }
+                    render();
+                }
+            });
+        const input = flow.querySelector("#save-import-file");
+        if (input)
+            input.addEventListener("change", function () {
+                const file = input.files && input.files[0];
+                if (!file)
+                    return;
+                const reader = new FileReader();
+                reader.onerror = function () { state.message = "Não foi possível ler o arquivo selecionado."; render(); };
+                reader.onload = function () {
+                    try {
+                        const profile = window.EldrathGameRuntime.importSave(String(reader.result || ""));
+                        state.profileId = profile.id;
+                        state.message = "Save de " + profile.nickname + " importado.";
+                        state.screen = "campaigns";
+                    }
+                    catch (error) {
+                        state.message = error instanceof Error ? error.message : String(error);
+                        state.screen = "profiles";
+                    }
+                    render();
+                };
+                reader.readAsText(file);
+            });
+    }
+    async function runAnimation(heroId, preview, actorId, targetId, actionName) {
         const hero = heroById(heroId);
         if (!hero)
             return false;
@@ -4961,7 +6103,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
             target = targetUnit ? targetUnit.querySelector(".hero-sprite, .enemy-sprite") : null;
         }
         if (source)
-            return window.EldrathCombatAnimations.play(hero.id, source, target);
+            return window.EldrathCombatAnimations.play(hero.id, source, target, actionName);
         return false;
     }
     function currentActor() {
@@ -4981,7 +6123,36 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const otherTeam = state.battleState.equipes[actor.teamIndex === 0 ? 1 : 0];
         return otherTeam?.membros.find(function (unit) { return unit.estaVivo; }) || null;
     }
-    async function animateBattleActor(actorId, targetId) {
+    function changedCombatants(before, after) {
+        if (!before || !after)
+            return [];
+        const previous = new Map();
+        before.equipes.forEach(function (team) {
+            team.membros.forEach(function (unit) { previous.set(unit.id, unit); });
+        });
+        return after.equipes.flatMap(function (team) {
+            return team.membros.filter(function (unit) {
+                const oldUnit = previous.get(unit.id);
+                return !!oldUnit && unit.vida < oldUnit.vida;
+            });
+        });
+    }
+    async function animateCombatChanges(before, after) {
+        const board = document.getElementById("battle-board");
+        if (!(board instanceof HTMLElement))
+            return;
+        const changed = changedCombatants(before, after);
+        const tasks = changed.map(function (unit) {
+            const element = Array.from(board.querySelectorAll("[data-battle-unit]"))
+                .find(function (node) { return node.getAttribute("data-battle-unit") === unit.id; });
+            const sprite = element && element.querySelector(".hero-sprite, .enemy-sprite");
+            if (!sprite)
+                return Promise.resolve();
+            return unit.estaVivo ? window.EldrathCombatAnimations.playHit(sprite) : window.EldrathCombatAnimations.playDeath(sprite);
+        });
+        await Promise.all(tasks);
+    }
+    async function animateBattleActor(actorId, targetId, actionName) {
         const battleState = state.battleState;
         if (!battleState || !actorId)
             return;
@@ -4992,9 +6163,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const hero = DATA.characters.find(function (item) { return normalizeName(item.name) === normalizeName(actor.tipo); });
         const target = units.find(function (unit) { return unit.id === targetId; }) || null;
         if (hero) {
-            const fallbackTarget = target || defaultOpponent(currentActor());
-            if (fallbackTarget)
-                await runAnimation(hero.id, false, actor.id, fallbackTarget.id);
+            await runAnimation(hero.id, false, actor.id, target ? target.id : undefined, actionName);
             return;
         }
         const board = document.getElementById("battle-board");
@@ -5005,8 +6174,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const targetUnit = target && nodes.find(function (node) { return node.getAttribute("data-battle-unit") === target.id; });
         const source = sourceUnit && sourceUnit.querySelector(".hero-sprite, .enemy-sprite");
         const targetSprite = targetUnit && targetUnit.querySelector(".hero-sprite, .enemy-sprite");
-        if (source && targetSprite)
-            await window.EldrathCombatAnimations.playEnemy(source, targetSprite);
+        const enemy = DATA.enemies.find(function (item) {
+            return normalizeName(item.name) === normalizeName(actor.tipo) || normalizeName(item.name) === normalizeName(actor.nome) ||
+                (normalizeName(actor.tipo) === "chefe da raid" && item.id === "eldrath");
+        });
+        if (source && targetSprite && enemy)
+            await window.EldrathCombatAnimations.playEnemy(source, targetSprite, enemy);
     }
     async function advanceMachineTurns() {
         const runtime = window.EldrathGameRuntime;
@@ -5017,12 +6190,19 @@ Object.defineProperty(exports, "__esModule", { value: true });
         try {
             while (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
                 const actor = currentActor();
-                const target = defaultOpponent(actor);
+                const fallbackTarget = defaultOpponent(actor);
                 const actorId = actor && actor.unit.id;
-                const targetId = target && target.id;
+                const before = state.battleState;
                 state.battleState = runtime.advanceAI();
+                const changes = changedCombatants(before, state.battleState);
+                const hitTarget = changes.find(function (unit) { return unit.id !== actorId; });
+                const updatedActor = state.battleState.equipes.flatMap(function (team) { return team.membros; })
+                    .find(function (unit) { return unit.id === actorId; });
+                if (actorId && updatedActor && updatedActor.estaVivo) {
+                    await animateBattleActor(actorId, (hitTarget && hitTarget.id) || (fallbackTarget && fallbackTarget.id) || null);
+                }
+                await animateCombatChanges(before, state.battleState);
                 render();
-                await animateBattleActor(actorId, targetId);
                 await new Promise(function (resolve) { window.setTimeout(resolve, 230); });
             }
         }
@@ -5048,8 +6228,10 @@ Object.defineProperty(exports, "__esModule", { value: true });
         render();
         try {
             const chosenTarget = (action.alvosValidos || []).find(function (target) { return target.id === targetId; });
-            await animateBattleActor(actor.unit.id, chosenTarget ? chosenTarget.id : (defaultOpponent(actor)?.id || null));
+            const before = state.battleState;
+            await animateBattleActor(actor.unit.id, chosenTarget ? chosenTarget.id : null, skillName);
             state.battleState = runtime.execute(skillName, targetId);
+            await animateCombatChanges(before, state.battleState);
             render();
             if (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
                 await advanceMachineTurns();
@@ -5085,7 +6267,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
             return;
         }
         if (action === "back-menu") {
-            state.screen = "menu";
+            state.screen = state.profileId ? "campaigns" : "profiles";
             render();
             return;
         }
@@ -5099,10 +6281,62 @@ Object.defineProperty(exports, "__esModule", { value: true });
             render();
             return;
         }
+        if (action === "open-profile" && id) {
+            try {
+                const profile = window.EldrathGameRuntime.getSaveProfile(id);
+                state.profileId = profile.id;
+                state.message = "";
+                state.screen = "campaigns";
+            }
+            catch (error) {
+                state.message = error instanceof Error ? error.message : String(error);
+                state.screen = "profiles";
+            }
+            render();
+            return;
+        }
+        if (action === "new-profile") {
+            state.message = "";
+            state.screen = "new-profile";
+            render();
+            return;
+        }
+        if (action === "create-campaign" && id) {
+            try {
+                const campaign = window.EldrathGameRuntime.createCampaign(id);
+                state.profileId = id;
+                state.campaignId = campaign.id;
+                state.modeId = null;
+                state.mapId = null;
+                state.selectedHeroIds = [];
+                state.resumeCampaign = false;
+                state.message = "";
+                state.screen = "modes";
+            }
+            catch (error) {
+                state.message = error instanceof Error ? error.message : String(error);
+                state.screen = "campaigns";
+            }
+            render();
+            return;
+        }
+        if (action === "continue-campaign") {
+            continueCampaign(id);
+            return;
+        }
+        if (action === "export-save") {
+            exportProfileSave(id);
+            return;
+        }
+        if (action === "trigger-import") {
+            flow.querySelector("#save-import-file")?.click();
+            return;
+        }
         if (action === "select-mode" && isModeId(id)) {
             state.modeId = id;
             state.mapId = null;
             state.selectedHeroIds = [];
+            state.resumeCampaign = false;
             state.focusedHeroId = "guerreiro";
             state.screen = "maps";
             render();
@@ -5174,6 +6408,10 @@ Object.defineProperty(exports, "__esModule", { value: true });
         state.battleBusy = false;
         render();
     });
+    window.addEventListener("eldrath:save:error", function (event) {
+        state.saveError = event.detail.message || "O progresso não foi salvo.";
+        render();
+    });
     document.addEventListener("click", function (event) {
         const target = event.target;
         const play = target instanceof Element ? target.closest("#btnPlay") : null;
@@ -5181,7 +6419,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
             return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        state.screen = "modes";
+        state.message = "";
+        state.screen = "profiles";
         render();
     }, true);
     window.EldrathNavigation = {
@@ -5219,7 +6458,7 @@ require("./navigation.js");
     const key = from ? resolveModule(from, id) : id;
     if (cache[key]) return cache[key].exports;
     const factory = factories[key];
-    if (!factory) throw new Error("Módulo TypeScript compilado não encontrado: " + key);
+    if (!factory) throw new Error("MÃ³dulo TypeScript compilado nÃ£o encontrado: " + key);
     const module = { exports: {} };
     cache[key] = module;
     factory(module, module.exports, function (request) { return load(request, key); });

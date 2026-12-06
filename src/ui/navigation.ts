@@ -1,8 +1,9 @@
 import type { CharacterData, CharacterId, EnemyData, EnemyId, MapData, MapId, ModeData, ModeId, RosterValidation, StageData } from "../data/game-data.js";
 import type { BattleRequestConfig } from "./game-engine.js";
 import type { AcaoParaTela, CombatenteParaTela, EfeitoParaTela, EquipeParaTela, EstadoDaBatalha } from "../game/jogo.js";
+import { normalizeNickname, type CampaignSave, type PlayerSaveProfile } from "../game/saves.js";
 
-type NavigationScreen = "menu" | "modes" | "maps" | "characters" | "preparation" | "battle";
+type NavigationScreen = "menu" | "profiles" | "new-profile" | "campaigns" | "modes" | "maps" | "characters" | "preparation" | "battle";
 type BattleCommand = "attack" | "actions";
 interface NavigationState {
   screen: NavigationScreen;
@@ -14,7 +15,11 @@ interface NavigationState {
   battleState: EstadoDaBatalha | null;
   battleBusy: boolean;
   battleError: string;
+  saveError: string;
   battleCommand: BattleCommand;
+  profileId: string | null;
+  campaignId: string | null;
+  resumeCampaign: boolean;
 }
 export interface EldrathNavigationAPI {
   getState(): Pick<NavigationState, "screen" | "modeId" | "mapId" | "selectedHeroIds" | "battleState">;
@@ -45,7 +50,11 @@ export interface EldrathNavigationAPI {
     battleState: null,
     battleBusy: false,
     battleError: "",
-    battleCommand: "attack"
+    saveError: "",
+    battleCommand: "attack",
+    profileId: null,
+    campaignId: null,
+    resumeCampaign: false
   };
 
   function esc(value:unknown):string {
@@ -81,7 +90,7 @@ export interface EldrathNavigationAPI {
   }
 
   function enemySprite(enemy:EnemyData, extraClass = ""):string {
-    return "<div class='enemy-sprite" + (enemy.spriteCols === 12 ? " cols-12" : "") + (enemy.spriteRows === 16 ? " rows-16" : "") + " " + (extraClass || "") + "' data-enemy-sprite='" + esc(enemy.id) + "' aria-label='" + esc(enemy.name) + "'></div>";
+    return "<div class='enemy-sprite" + (enemy.spriteCols === 12 ? " cols-12" : "") + " " + (extraClass || "") + "' data-enemy-sprite='" + esc(enemy.id) + "' aria-label='" + esc(enemy.name) + "'></div>";
   }
 
   function image(src:string, alt:string, className = ""):string {
@@ -150,6 +159,74 @@ export interface EldrathNavigationAPI {
       "<p class='flow-lead'>Leia as regras, a equipe exigida e as condições antes de entrar na jornada.</p><div class='flow-mode-grid'>" + cards + "</div></div></div>";
   }
 
+  function formatSaveDate(value:string):string {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "Data indisponível" : date.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+  }
+
+  function renderProfiles():string {
+    const runtime = window.EldrathGameRuntime;
+    let profiles:PlayerSaveProfile[] = [];
+    let storageError = "";
+    try { profiles = runtime.listSaveProfiles(); }
+    catch (error) { storageError = error instanceof Error ? error.message : String(error); }
+    const cards = profiles.map(function (profile) {
+      const latest = profile.campaigns.slice().sort(function (a, b) { return b.updatedAt.localeCompare(a.updatedAt); })[0];
+      return "<article class='flow-save-profile'><div><h3>" + esc(profile.nickname) + "</h3><p>" + profile.campaigns.length + (profile.campaigns.length === 1 ? " campanha" : " campanhas") +
+        " · salvo em " + esc(latest ? formatSaveDate(latest.updatedAt) : formatSaveDate(profile.updatedAt)) + "</p></div><button type='button' class='flow-btn gold' data-action='open-profile' data-id='" + esc(profile.id) + "'>ABRIR</button></article>";
+    }).join("");
+    return header("CARREGAR JOGO", "PERFIS SALVOS") +
+      "<div class='flow-body'><div class='flow-wrap flow-save-wrap'><h2 class='flow-page-title'>ESCOLHA SEU APELIDO</h2>" +
+      "<p class='flow-lead'>Cada apelido guarda seus próprios personagens e campanhas neste navegador.</p>" +
+      (storageError ? "<div class='flow-error'>" + esc(storageError) + "</div>" : "") +
+      (!runtime.savesArePersistent() ? "<div class='flow-save-notice'>O armazenamento persistente não está disponível; este progresso será mantido apenas enquanto a página estiver aberta.</div>" : "") +
+      (state.message ? "<div class='flow-save-notice'>" + esc(state.message) + "</div>" : "") +
+      (profiles.length ? "<div class='flow-save-list'>" + cards + "</div>" : "<div class='flow-empty'>Ainda não há jogos salvos. Crie um novo jogo para começar.</div>") +
+      "<div class='flow-save-actions'><button type='button' class='flow-btn gold' data-action='new-profile'>CRIAR NOVO JOGO</button>" +
+      "<button type='button' class='flow-btn secondary' data-action='trigger-import'>IMPORTAR SAVE</button>" +
+      "<input id='save-import-file' class='flow-file-input' type='file' accept='.json,application/json' aria-label='Selecionar arquivo de save'>" +
+      "</div><p class='flow-save-note'>Os saves ficam neste navegador e dispositivo. O apelido identifica o save e não é protegido por senha.</p></div></div>";
+  }
+
+  function renderNewProfile():string {
+    return header("NOVO JOGO", "CRIE SEU PERFIL LOCAL") +
+      "<div class='flow-body'><div class='flow-wrap flow-save-wrap'><section class='flow-panel flow-save-form-panel'>" +
+      "<h2 class='flow-section-title'>ESCOLHA UM APELIDO</h2><p class='flow-detail-copy'>Seu apelido será o ID do perfil. Você poderá criar várias campanhas dentro dele.</p>" +
+      (state.message ? "<div class='flow-error'>" + esc(state.message) + "</div>" : "") +
+      "<form id='new-profile-form' class='flow-save-form'><label for='nickname-input'>APELIDO</label><input id='nickname-input' name='nickname' maxlength='24' autocomplete='nickname' required placeholder='Ex.: Eldrath' autofocus>" +
+      "<button type='submit' class='flow-btn gold'>CRIAR PERFIL E JOGAR</button></form></section></div></div>";
+  }
+
+  function renderCampaignCard(campaign:CampaignSave):string {
+    const mode = campaign.mode ? DATA.modes[campaign.mode].name : "Nova campanha";
+    const stage = campaign.mode === "masmorra" ? "Estágio " + campaign.currentStage + "/" + campaign.totalStages : (campaign.mode ? "Encontro" : "Ainda não iniciada");
+    const status = campaign.status === "completed" ? "Concluída" : campaign.status === "in-progress" ? "Em andamento" : "Nova";
+    const action = campaign.status === "completed" ? "<span class='flow-save-completed'>CONCLUÍDA</span>" :
+      "<button type='button' class='flow-btn gold' data-action='continue-campaign' data-id='" + esc(campaign.id) + "'>" + (campaign.mode ? "CONTINUAR" : "PREPARAR") + "</button>";
+    return "<article class='flow-save-campaign'><div class='flow-save-campaign-copy'><h3>" + esc(mode) + "</h3><p>" + esc(stage) + " · " + status + "</p><p>Salvo em " + esc(formatSaveDate(campaign.updatedAt)) + "</p>" +
+      (campaign.result ? "<p class='flow-save-result'>" + esc(campaign.result) + "</p>" : "") + "</div>" + action + "</article>";
+  }
+
+  function renderCampaigns():string {
+    if (!state.profileId) return renderProfiles();
+    const runtime = window.EldrathGameRuntime;
+    let profile:PlayerSaveProfile;
+    try { profile = runtime.getSaveProfile(state.profileId); }
+    catch (error) { state.message = error instanceof Error ? error.message : String(error); state.screen = "profiles"; return renderProfiles(); }
+    const latest = profile.campaigns.filter(function (campaign) { return campaign.status !== "completed"; })
+      .slice().sort(function (a, b) { return b.updatedAt.localeCompare(a.updatedAt); })[0];
+    const latestButton = latest ? "<button type='button' class='flow-btn secondary' data-action='continue-campaign' data-id='" + esc(latest.id) + "'>CONTINUAR MAIS RECENTE</button>" : "";
+    const campaignCards = profile.campaigns.slice().sort(function (a, b) { return b.updatedAt.localeCompare(a.updatedAt); })
+      .map(renderCampaignCard).join("");
+    return header("JOGOS DE " + profile.nickname.toUpperCase(), "PERFIL · " + profile.campaigns.length + (profile.campaigns.length === 1 ? " CAMPANHA" : " CAMPANHAS")) +
+      "<div class='flow-body'><div class='flow-wrap flow-save-wrap'><h2 class='flow-page-title'>SUAS CAMPANHAS</h2>" +
+      (state.message ? "<div class='flow-save-notice'>" + esc(state.message) + "</div>" : "") +
+      (campaignCards || "<div class='flow-empty'>Este perfil ainda não tem campanhas.</div>") +
+      "<div class='flow-save-actions'><button type='button' class='flow-btn gold' data-action='create-campaign' data-id='" + esc(profile.id) + "'>NOVA CAMPANHA</button>" + latestButton +
+      "<button type='button' class='flow-btn secondary' data-action='export-save' data-id='" + esc(profile.id) + "'>EXPORTAR SAVE</button></div>" +
+      "<p class='flow-save-note'>Cada campanha tem progresso e personagens próprios. Os dados não são sincronizados entre dispositivos.</p></div></div>";
+  }
+
   function renderMaps():string {
     const mode = currentMode();
     if (!mode) return header("SELEÇÃO DO MAPA", "Escolha um modo primeiro.");
@@ -178,7 +255,7 @@ export interface EldrathNavigationAPI {
     }
     const selected = state.mapId ? DATA.maps[state.mapId] : null;
     return header("SELEÇÃO DO MAPA", "ETAPA 2 · " + mode.name.toUpperCase()) +
-      "<div class='flow-body'><div class='flow-wrap'><h2 class='flow-page-title'>" + esc(mode.id === "masmorra" ? "ESCOLHA UMA MASMORRA" : "CENÁRIO DO MODO") + "</h2>" +
+      "<div class='flow-body flow-body-maps flow-body-maps-" + esc(mode.id) + "'><div class='flow-wrap flow-wrap-maps'><h2 class='flow-page-title'>" + esc(mode.id === "masmorra" ? "ESCOLHA UMA MASMORRA" : "CENÁRIO DO MODO") + "</h2>" +
       "<p class='flow-lead'>" + esc(mode.id === "masmorra" ? "A Cripta Sombria está disponível. O segundo espaço fica reservado para uma região futura." : "Este modo usa o cenário original indicado abaixo.") + "</p>" +
       "<div class='flow-map-grid'>" + cards + "</div><div class='flow-action-row'><span class='flow-hint'>" + esc(selected ? "Mapa selecionado: " + selected.name : "Selecione um mapa para continuar.") + "</span>" +
       "<button type='button' class='flow-btn gold' data-action='continue-maps' " + (selected && selected.available ? "" : "disabled") + ">CONTINUAR</button></div></div></div>";
@@ -306,14 +383,20 @@ export interface EldrathNavigationAPI {
   type FormationPoint = readonly [left:number, bottom:number];
 
   function formationPoint(teamIndex:number, index:number, total:number, boss:boolean):FormationPoint {
-    if (state.modeId === "duelo") return teamIndex === 0 ? [22, 29] : [68, 29];
+    if (state.modeId === "duelo") return teamIndex === 0 ? [30, 16] : [70, 16];
+    if (state.modeId === "masmorra") {
+      const dungeonHeroes:FormationPoint[] = [[30, 45], [30, 14]];
+      const dungeonEnemies:FormationPoint[] = [[70, 45], [70, 14]];
+      const positions = teamIndex === 0 ? dungeonHeroes : dungeonEnemies;
+      return positions[Math.min(index, positions.length - 1)];
+    }
     if (teamIndex === 0) {
-      const raidHeroes:FormationPoint[] = [[32, 54], [32, 43], [32, 32], [32, 23]];
+      const raidHeroes:FormationPoint[] = [[25, 57], [44, 57], [25, 23], [44, 23]];
       const pair:FormationPoint[] = [[29, 43], [38, 26]];
       const solo:FormationPoint[] = [[32, 34]];
       return (total >= 4 ? raidHeroes : total === 2 ? pair : solo)[Math.min(index, total >= 4 ? 3 : total === 2 ? 1 : 0)];
     }
-    if (boss) return [65, 37];
+    if (boss) return state.modeId === "raid" ? [72, 29] : [65, 37];
     if (total >= 4) {
       const enemies:FormationPoint[] = [[54, 48], [60, 36], [66, 24], [72, 12]];
       return enemies[Math.min(index, enemies.length - 1)];
@@ -331,7 +414,7 @@ export interface EldrathNavigationAPI {
     const isBoss = normalizedType.includes("guardiao") || normalizedType.includes("chefe da raid");
     const isRival = state.modeId === "duelo" && teamIndex === 1;
     const [left, bottom] = formationPoint(teamIndex, index, total, isBoss);
-    const scale = isBoss ? 1.04 : 0.9 + (100 - bottom) * 0.001;
+    const scale = isBoss ? 1.08 : state.modeId === "duelo" ? 1.12 : 1.08 + (100 - bottom) * 0.001;
     const hp = Math.max(0, Math.min(100, unit.vidaMaxima ? unit.vida / unit.vidaMaxima * 100 : 0));
     const classes = "flow-battle-unit " + teamClass + (isRival ? " rival" : "") + (isBoss ? " boss" : "") +
       (unit.ehDaVez ? " is-active" : "") + (!unit.estaVivo ? " is-defeated" : "");
@@ -343,6 +426,16 @@ export interface EldrathNavigationAPI {
       "<div class='unit-hud'><span class='unit-name'>" + esc(unit.nome) + "</span>" +
       "<span class='unit-health-bar' role='progressbar' aria-label='Vida de " + esc(unit.nome) + "' aria-valuemin='0' aria-valuemax='" + unit.vidaMaxima + "' aria-valuenow='" + unit.vida + "'><i></i></span></div>" +
       "<div class='unit-sprite'>" + sprite + "</div></div>";
+  }
+
+  function battleMapCleanupMarkup(mapId:string, mapImage:string):string {
+    if (mapId !== "cripta") return "";
+    const source = esc(asset(mapImage));
+    const patch = function (className:string):string {
+      return "<div class='flow-map-cleanup-patch " + className + "'><img src='" + source + "' alt='' aria-hidden='true' draggable='false' loading='eager'></div>";
+    };
+    return "<div class='flow-map-cleanup' aria-hidden='true'>" +
+      patch("patch-legacy-hud") + patch("patch-static-guardian") + patch("patch-static-party") + "</div>";
   }
 
   function battleActionMarkup(action:AcaoParaTela):string {
@@ -403,14 +496,15 @@ export interface EldrathNavigationAPI {
     const party = engineState ? (mode.id === "duelo" ? engineState.equipes.flatMap(function (team) { return team.membros; }) : engineState.equipes[0].membros) : [];
     const partyMarkup = party.map(partyCardMarkup).join("");
     const partyColumns = Math.max(1, party.length);
-    const errorNotice = state.battleError ? "<div class='flow-battle-notice error-notice'>" + esc(state.battleError) + "</div>" : "";
+    const errorNotice = state.battleError ? "<div class='flow-battle-notice error-notice'>" + esc(state.battleError) + "</div>" :
+      (state.saveError ? "<div class='flow-battle-notice error-notice'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "");
     return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—")) +
       "<main class='flow-body flow-body-battle'><div class='flow-wrap flow-wrap-battle'>" +
-      "<div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + "'>" + image(map.image, map.name, "board-bg") + unitMarkup +
+      "<div class='flow-battle-stage'><div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + ";--arena-inverse-ratio:" + (map.height / map.width) + "'>" + image(map.image, map.name, "board-bg") + battleMapCleanupMarkup(map.id, map.image) + unitMarkup +
       "<div class='flow-battle-top-info'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
       "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span><button type='button' class='flow-small-btn secondary' data-action='back-menu'>MENU</button></div>" +
       errorNotice + (engineState && engineState.avisos.length ? "<div class='flow-battle-warnings on-board'>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "") +
-      "<section class='flow-battle-hud' aria-label='Painel de combate'><div class='flow-hud-main'>" +
+      "</div></div><section class='flow-battle-hud' aria-label='Painel de combate'><div class='flow-hud-main'>" +
       "<nav class='flow-command-menu' aria-label='Comandos de combate'><span class='flow-command-caption'>COMANDOS</span>" +
       battleCommandButton("attack", "ATAQUE", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) +
       battleCommandButton("actions", "AÇÕES", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) + "</nav>" +
@@ -425,21 +519,31 @@ export interface EldrathNavigationAPI {
       const heroId = node.getAttribute("data-hero-sprite");
       if (!isCharacterId(heroId)) return;
       const hero = heroById(heroId);
-      if (hero) window.EldrathCombatAnimations.setFrame(node, hero, 0, 0);
+      if (!hero) return;
+      const unit = node.closest<HTMLElement>(".flow-battle-unit");
+      if (unit || node.closest(".demo-unit")) {
+        window.EldrathCombatAnimations.attachHero(node, hero, !!unit && unit.classList.contains("is-defeated"));
+      } else {
+        window.EldrathCombatAnimations.setFrame(node, hero, 0, 0);
+      }
     });
     root.querySelectorAll<HTMLElement>("[data-enemy-sprite]").forEach(function (node) {
       const enemyId = node.getAttribute("data-enemy-sprite");
       if (!isEnemyId(enemyId)) return;
       const enemy = enemyById(enemyId);
       if (!enemy) return;
-      node.style.backgroundImage = "url('" + asset(enemy.sprite) + "')";
-      node.style.backgroundSize = (enemy.spriteCols * 100) + "% " + (enemy.spriteRows * 100) + "%";
-      node.style.backgroundPosition = "0 0";
+      const unit = node.closest<HTMLElement>(".flow-battle-unit");
+      if (unit || node.closest(".demo-unit")) {
+        window.EldrathCombatAnimations.attachEnemy(node, enemy, !!unit && unit.classList.contains("is-defeated"));
+      } else {
+        window.EldrathCombatAnimations.setFrame(node, enemy, 0, 0);
+      }
     });
   }
 
   function render():void {
     if (state.screen === "menu") {
+      window.EldrathCombatAnimations.release(flow);
       flow.classList.remove("is-open");
       sceneFrame.classList.remove("navigation-active");
       return;
@@ -447,18 +551,25 @@ export interface EldrathNavigationAPI {
     sceneFrame.classList.add("navigation-active");
     flow.classList.add("is-open");
     let markup = "";
+    if (state.screen === "profiles") markup = renderProfiles();
+    if (state.screen === "new-profile") markup = renderNewProfile();
+    if (state.screen === "campaigns") markup = renderCampaigns();
     if (state.screen === "modes") markup = renderModes();
     if (state.screen === "maps") markup = renderMaps();
     if (state.screen === "characters") markup = renderCharacters();
     if (state.screen === "preparation") markup = renderPreparation();
     if (state.screen === "battle") markup = renderBattle();
+    window.EldrathCombatAnimations.release(flow);
     flow.innerHTML = markup;
     hydrateSprites(flow);
+    bindSaveInputs();
   }
 
   function goBack():void {
     state.message = "";
-    if (state.screen === "modes") state.screen = "menu";
+    if (state.screen === "profiles") state.screen = "menu";
+    else if (state.screen === "new-profile" || state.screen === "campaigns") state.screen = "profiles";
+    else if (state.screen === "modes") state.screen = state.profileId ? "campaigns" : "profiles";
     else if (state.screen === "maps") state.screen = "modes";
     else if (state.screen === "characters") state.screen = "maps";
     else if (state.screen === "preparation") state.screen = "characters";
@@ -497,13 +608,125 @@ export interface EldrathNavigationAPI {
     state.battleState = null;
     state.battleBusy = false;
     state.battleError = "";
+    state.saveError = "";
     state.battleCommand = "attack";
     render();
-    const config = buildBattleConfig();
+    const config = { ...buildBattleConfig(), resume: state.resumeCampaign };
     window.dispatchEvent(new CustomEvent("eldrath:battle:requested", { detail: config }));
   }
 
-  async function runAnimation(heroId:CharacterId, preview:boolean, actorId?:string, targetId?:string):Promise<boolean> {
+  function continueCampaign(campaignId:string | null):void {
+    if (!state.profileId || !campaignId) return;
+    try {
+      const campaign = window.EldrathGameRuntime.selectCampaign(state.profileId, campaignId);
+      state.campaignId = campaign.id;
+      state.message = "";
+      if (campaign.status === "completed") {
+        state.message = "Esta campanha foi concluída. Crie uma nova para começar outra jornada.";
+        render();
+        return;
+      }
+      if (!campaign.mode) {
+        state.modeId = null;
+        state.mapId = null;
+        state.selectedHeroIds = [];
+        state.resumeCampaign = false;
+        state.screen = "modes";
+        render();
+        return;
+      }
+      state.modeId = campaign.mode;
+      state.mapId = DATA.modes[campaign.mode].mapId;
+      state.selectedHeroIds = campaign.selectedCharacterIds.filter(isCharacterId);
+      state.resumeCampaign = campaign.status === "in-progress";
+      if (state.selectedHeroIds.length === DATA.modes[campaign.mode].slots && isTeamValid()) {
+        beginBattle();
+        return;
+      }
+      state.screen = "characters";
+      render();
+    } catch (error) {
+      state.message = error instanceof Error ? error.message : String(error);
+      state.screen = "campaigns";
+      render();
+    }
+  }
+
+  function exportProfileSave(profileId:string | null):void {
+    if (!profileId) return;
+    try {
+      const raw = window.EldrathGameRuntime.exportSave(profileId);
+      const profile = window.EldrathGameRuntime.getSaveProfile(profileId);
+      const url = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "eldrath-" + normalizeNickname(profile.nickname).replace(/[^a-z0-9_-]+/g, "-") + ".json";
+      anchor.click();
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+      state.message = "Save exportado.";
+    } catch (error) {
+      state.message = error instanceof Error ? error.message : String(error);
+    }
+    render();
+  }
+
+  function bindSaveInputs():void {
+    const form = flow.querySelector<HTMLFormElement>("#new-profile-form");
+    if (form) form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      const input = form.querySelector<HTMLInputElement>("#nickname-input");
+      if (!input) return;
+      const nickname = input.value.normalize("NFKC").trim();
+      try {
+        const profile = window.EldrathGameRuntime.createSaveProfile(nickname);
+        const campaign = window.EldrathGameRuntime.createCampaign(profile.id);
+        state.profileId = profile.id;
+        state.campaignId = campaign.id;
+        state.modeId = null;
+        state.mapId = null;
+        state.selectedHeroIds = [];
+        state.resumeCampaign = false;
+        state.message = "";
+        state.screen = "modes";
+        render();
+      } catch (error) {
+        const existing = window.EldrathGameRuntime.listSaveProfiles().find(function (profile) {
+          return profile.id === normalizeNickname(nickname);
+        });
+        if (existing) {
+          state.profileId = existing.id;
+          state.message = "Esse apelido já existe. O perfil foi carregado; escolha uma campanha ou crie outra.";
+          state.screen = "campaigns";
+        } else {
+          state.message = error instanceof Error ? error.message : String(error);
+        }
+        render();
+      }
+    });
+
+    const input = flow.querySelector<HTMLInputElement>("#save-import-file");
+    if (input) input.addEventListener("change", function () {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onerror = function () { state.message = "Não foi possível ler o arquivo selecionado."; render(); };
+      reader.onload = function () {
+        try {
+          const profile = window.EldrathGameRuntime.importSave(String(reader.result || ""));
+          state.profileId = profile.id;
+          state.message = "Save de " + profile.nickname + " importado.";
+          state.screen = "campaigns";
+        } catch (error) {
+          state.message = error instanceof Error ? error.message : String(error);
+          state.screen = "profiles";
+        }
+        render();
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  async function runAnimation(heroId:CharacterId, preview:boolean, actorId?:string, targetId?:string, actionName?:string):Promise<boolean> {
     const hero = heroById(heroId);
     if (!hero) return false;
     const root = preview ? document.getElementById("animation-preview") : document.getElementById("battle-board");
@@ -520,7 +743,7 @@ export interface EldrathNavigationAPI {
       source = sourceUnit ? sourceUnit.querySelector<HTMLElement>(".hero-sprite") : null;
       target = targetUnit ? targetUnit.querySelector<HTMLElement>(".hero-sprite, .enemy-sprite") : null;
     }
-    if (source) return window.EldrathCombatAnimations.play(hero.id, source, target);
+    if (source) return window.EldrathCombatAnimations.play(hero.id, source, target, actionName);
     return false;
   }
 
@@ -542,7 +765,35 @@ export interface EldrathNavigationAPI {
     return otherTeam?.membros.find(function (unit) { return unit.estaVivo; }) || null;
   }
 
-  async function animateBattleActor(actorId:string | null, targetId:string | null):Promise<void> {
+  function changedCombatants(before:EstadoDaBatalha | null, after:EstadoDaBatalha | null):CombatenteParaTela[] {
+    if (!before || !after) return [];
+    const previous = new Map<string, CombatenteParaTela>();
+    before.equipes.forEach(function (team) {
+      team.membros.forEach(function (unit) { previous.set(unit.id, unit); });
+    });
+    return after.equipes.flatMap(function (team) {
+      return team.membros.filter(function (unit) {
+        const oldUnit = previous.get(unit.id);
+        return !!oldUnit && unit.vida < oldUnit.vida;
+      });
+    });
+  }
+
+  async function animateCombatChanges(before:EstadoDaBatalha | null, after:EstadoDaBatalha | null):Promise<void> {
+    const board = document.getElementById("battle-board");
+    if (!(board instanceof HTMLElement)) return;
+    const changed = changedCombatants(before, after);
+    const tasks = changed.map(function (unit) {
+      const element = Array.from(board.querySelectorAll<HTMLElement>("[data-battle-unit]"))
+        .find(function (node) { return node.getAttribute("data-battle-unit") === unit.id; });
+      const sprite = element && element.querySelector<HTMLElement>(".hero-sprite, .enemy-sprite");
+      if (!sprite) return Promise.resolve();
+      return unit.estaVivo ? window.EldrathCombatAnimations.playHit(sprite) : window.EldrathCombatAnimations.playDeath(sprite);
+    });
+    await Promise.all(tasks);
+  }
+
+  async function animateBattleActor(actorId:string | null, targetId:string | null, actionName?:string):Promise<void> {
     const battleState = state.battleState;
     if (!battleState || !actorId) return;
     const units = battleState.equipes.flatMap(function (team) { return team.membros; });
@@ -551,8 +802,7 @@ export interface EldrathNavigationAPI {
     const hero = DATA.characters.find(function (item) { return normalizeName(item.name) === normalizeName(actor.tipo); });
     const target = units.find(function (unit) { return unit.id === targetId; }) || null;
     if (hero) {
-      const fallbackTarget = target || defaultOpponent(currentActor());
-      if (fallbackTarget) await runAnimation(hero.id, false, actor.id, fallbackTarget.id);
+      await runAnimation(hero.id, false, actor.id, target ? target.id : undefined, actionName);
       return;
     }
     const board = document.getElementById("battle-board");
@@ -562,7 +812,11 @@ export interface EldrathNavigationAPI {
     const targetUnit = target && nodes.find(function (node) { return node.getAttribute("data-battle-unit") === target.id; });
     const source = sourceUnit && sourceUnit.querySelector<HTMLElement>(".hero-sprite, .enemy-sprite");
     const targetSprite = targetUnit && targetUnit.querySelector<HTMLElement>(".hero-sprite, .enemy-sprite");
-    if (source && targetSprite) await window.EldrathCombatAnimations.playEnemy(source, targetSprite);
+    const enemy = DATA.enemies.find(function (item) {
+      return normalizeName(item.name) === normalizeName(actor.tipo) || normalizeName(item.name) === normalizeName(actor.nome) ||
+        (normalizeName(actor.tipo) === "chefe da raid" && item.id === "eldrath");
+    });
+    if (source && targetSprite && enemy) await window.EldrathCombatAnimations.playEnemy(source, targetSprite, enemy);
   }
 
   async function advanceMachineTurns():Promise<void> {
@@ -573,12 +827,19 @@ export interface EldrathNavigationAPI {
     try {
       while (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
         const actor = currentActor();
-        const target = defaultOpponent(actor);
+        const fallbackTarget = defaultOpponent(actor);
         const actorId = actor && actor.unit.id;
-        const targetId = target && target.id;
+        const before = state.battleState;
         state.battleState = runtime.advanceAI();
+        const changes = changedCombatants(before, state.battleState);
+        const hitTarget = changes.find(function (unit) { return unit.id !== actorId; });
+        const updatedActor = state.battleState.equipes.flatMap(function (team) { return team.membros; })
+          .find(function (unit) { return unit.id === actorId; });
+        if (actorId && updatedActor && updatedActor.estaVivo) {
+          await animateBattleActor(actorId, (hitTarget && hitTarget.id) || (fallbackTarget && fallbackTarget.id) || null);
+        }
+        await animateCombatChanges(before, state.battleState);
         render();
-        await animateBattleActor(actorId, targetId);
         await new Promise<void>(function (resolve) { window.setTimeout(resolve, 230); });
       }
     } catch (error:unknown) {
@@ -602,8 +863,10 @@ export interface EldrathNavigationAPI {
     render();
     try {
       const chosenTarget = (action.alvosValidos || []).find(function (target) { return target.id === targetId; });
-      await animateBattleActor(actor.unit.id, chosenTarget ? chosenTarget.id : (defaultOpponent(actor)?.id || null));
+      const before = state.battleState;
+      await animateBattleActor(actor.unit.id, chosenTarget ? chosenTarget.id : null, skillName);
       state.battleState = runtime.execute(skillName, targetId);
+      await animateCombatChanges(before, state.battleState);
       render();
       if (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
         await advanceMachineTurns();
@@ -635,13 +898,46 @@ export interface EldrathNavigationAPI {
     const id = button.getAttribute("data-id");
 
     if (action === "back") { goBack(); return; }
-    if (action === "back-menu") { state.screen = "menu"; render(); return; }
+    if (action === "back-menu") { state.screen = state.profileId ? "campaigns" : "profiles"; render(); return; }
     if (action === "back-preparation") { state.screen = "preparation"; render(); return; }
     if (action === "battle-command" && (id === "attack" || id === "actions")) { state.battleCommand = id; render(); return; }
+    if (action === "open-profile" && id) {
+      try {
+        const profile = window.EldrathGameRuntime.getSaveProfile(id);
+        state.profileId = profile.id;
+        state.message = "";
+        state.screen = "campaigns";
+      } catch (error) { state.message = error instanceof Error ? error.message : String(error); state.screen = "profiles"; }
+      render();
+      return;
+    }
+    if (action === "new-profile") { state.message = ""; state.screen = "new-profile"; render(); return; }
+    if (action === "create-campaign" && id) {
+      try {
+        const campaign = window.EldrathGameRuntime.createCampaign(id);
+        state.profileId = id;
+        state.campaignId = campaign.id;
+        state.modeId = null;
+        state.mapId = null;
+        state.selectedHeroIds = [];
+        state.resumeCampaign = false;
+        state.message = "";
+        state.screen = "modes";
+      } catch (error) { state.message = error instanceof Error ? error.message : String(error); state.screen = "campaigns"; }
+      render();
+      return;
+    }
+    if (action === "continue-campaign") { continueCampaign(id); return; }
+    if (action === "export-save") { exportProfileSave(id); return; }
+    if (action === "trigger-import") {
+      flow.querySelector<HTMLInputElement>("#save-import-file")?.click();
+      return;
+    }
     if (action === "select-mode" && isModeId(id)) {
       state.modeId = id;
       state.mapId = null;
       state.selectedHeroIds = [];
+      state.resumeCampaign = false;
       state.focusedHeroId = "guerreiro";
       state.screen = "maps";
       render();
@@ -684,13 +980,19 @@ export interface EldrathNavigationAPI {
     render();
   });
 
+  window.addEventListener("eldrath:save:error", function (event) {
+    state.saveError = event.detail.message || "O progresso não foi salvo.";
+    render();
+  });
+
   document.addEventListener("click", function (event:MouseEvent) {
     const target = event.target;
     const play = target instanceof Element ? target.closest("#btnPlay") : null;
     if (!play) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    state.screen = "modes";
+    state.message = "";
+    state.screen = "profiles";
     render();
   }, true);
 

@@ -121,7 +121,7 @@ export interface EldrathGameDataContract {
 
   const enemies: EnemyData[] = [
     {
-      id: "esqueleto", name: "Esqueleto", type: "Mob da Cripta", sprite: "assets/monsters/esqueleto.png", spriteCols: 12, spriteRows: 16,
+      id: "esqueleto", name: "Esqueleto", type: "Mob da Cripta", sprite: "assets/monsters/esqueleto.png", spriteCols: 6, spriteRows: 8,
       stats: { hp: 60, atk: 13, def: 4, speed: 5 },
       lore: "Sentinela reanimado das catacumbas. Suas lâminas oxidadas causam hemorragias persistentes.",
       ability: "Lâmina Enferrujada: recarga 3; causa Sangramento por 3 turnos.",

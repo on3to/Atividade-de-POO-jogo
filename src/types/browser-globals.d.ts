@@ -17,6 +17,7 @@ declare global {
     "eldrath:battle:requested": CustomEvent<BattleRequestConfig>;
     "eldrath:battle:started": CustomEvent<{ state: EstadoDaBatalha }>;
     "eldrath:battle:error": CustomEvent<{ message: string }>;
+    "eldrath:save:error": CustomEvent<{ message: string }>;
   }
 }
 
