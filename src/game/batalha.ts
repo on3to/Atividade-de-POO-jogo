@@ -554,6 +554,55 @@ export interface RegrasDeComposicao {
     papeis:Partial<Record<Papel, number>>;
     // Classes obrigatórias.
     classesObrigatorias:ClasseHeroi[];
+    // Se a equipe não pode repetir uma classe.
+    classesDistintas:boolean;
+}
+
+export type ModoComposicao = 'duelo' | 'raid' | 'masmorra';
+
+export interface ResultadoValidacaoComposicao {
+    valid:boolean;
+    message:string;
+}
+
+// Fonte única das regras de composição, usada pelo motor e pela tela de seleção.
+export const REGRAS_DE_COMPOSICAO:Record<ModoComposicao, RegrasDeComposicao> = {
+    duelo: { quantidade: 2, papeis: {}, classesObrigatorias: [], classesDistintas: false },
+    raid: { quantidade: 4, papeis: { tanque: 1, dano: 2 }, classesObrigatorias: ['Curandeiro'], classesDistintas: true },
+    masmorra: { quantidade: 2, papeis: {}, classesObrigatorias: [], classesDistintas: true },
+};
+
+const NOME_MODO:Record<ModoComposicao, string> = {
+    duelo: 'Duelo',
+    raid: 'Raid',
+    masmorra: 'Masmorra',
+};
+
+function nomeDoPapel(papel:Papel):string {
+    return { tanque: 'tanque', suporte: 'suporte', dano: 'dano' }[papel];
+}
+
+function avaliarComposicao(nome:string, classes:readonly ClasseHeroi[], regras:RegrasDeComposicao):ResultadoValidacaoComposicao {
+    if (classes.length !== regras.quantidade) {
+        return { valid: false, message: `${nome} precisa de ${regras.quantidade} heróis (você escolheu ${classes.length}).` };
+    }
+    if (regras.classesDistintas && new Set(classes).size !== classes.length) {
+        return { valid: false, message: `${nome} não aceita classes repetidas.` };
+    }
+    const faltando:string[] = [];
+    for (const [papel, minimo] of Object.entries(regras.papeis) as [Papel, number][]) {
+        const quantos = classes.filter((classe) => CLASSES[classe].papel === papel).length;
+        if (quantos < minimo) faltando.push(`${minimo} de ${nomeDoPapel(papel)}`);
+    }
+    for (const classe of regras.classesObrigatorias) {
+        if (!classes.includes(classe)) faltando.push(`um ${CLASSES[classe].nomeExibicao}`);
+    }
+    if (faltando.length > 0) return { valid: false, message: `falta ${faltando.join(', ')} na equipe.` };
+    return { valid: true, message: nome === 'Raid' ? 'Composição válida para a Raid.' : 'Equipe válida para este modo.' };
+}
+
+export function validarComposicaoDeClasses(modo:ModoComposicao, classes:readonly ClasseHeroi[]):ResultadoValidacaoComposicao {
+    return avaliarComposicao(NOME_MODO[modo], classes, REGRAS_DE_COMPOSICAO[modo]);
 }
 
 // Função chamada no fim do encontro com o XP que cada herói ganhou.
@@ -589,23 +638,9 @@ export abstract class Encontro extends ModoBatalha {
 
     // Confere quantidade, classes repetidas, papéis e classes obrigatórias.
     protected validarParticipantes():void {
-        const regras = this.regrasDeComposicao;
-        if (this._herois.length !== regras.quantidade) {
-            throw new BatalhaInvalidaError(`${this.nome} precisa de ${regras.quantidade} heróis (você escolheu ${this._herois.length}).`);
-        }
         const classes = this._herois.map((heroi) => heroi.classe);
-        if (new Set(classes).size !== classes.length) {
-            throw new BatalhaInvalidaError(`${this.nome} não aceita classes repetidas.`);
-        }
-        const faltando:string[] = [];
-        for (const [papel, minimo] of Object.entries(regras.papeis) as [Papel, number][]) {
-            const quantos = this._herois.filter((heroi) => heroi.papel === papel).length;
-            if (quantos < minimo) faltando.push(`${minimo} de ${Encontro.nomeDoPapel(papel)}`);
-        }
-        for (const classe of regras.classesObrigatorias) {
-            if (!classes.includes(classe)) faltando.push(`um ${CLASSES[classe].nomeExibicao}`);
-        }
-        if (faltando.length > 0) throw new BatalhaInvalidaError(`falta ${faltando.join(', ')} na equipe.`);
+        const resultado = avaliarComposicao(this.nome, classes, this.regrasDeComposicao);
+        if (!resultado.valid) throw new BatalhaInvalidaError(resultado.message);
     }
 
     // Equipe dos heróis para uma luta.
@@ -635,10 +670,6 @@ export abstract class Encontro extends ModoBatalha {
         return resultado.vencedora !== null && resultado.vencedora.membros.some((membro) => this._herois.includes(membro as Personagem));
     }
 
-    // Nome do papel para mensagens.
-    private static nomeDoPapel(papel:Papel):string {
-        return { tanque: 'tanque', suporte: 'suporte', dano: 'dano' }[papel];
-    }
 }
 
 // Um estágio da Masmorra: nome e quem aparece.
@@ -679,9 +710,9 @@ export class Masmorra extends Encontro {
         return Masmorra.ESTAGIOS.length;
     }
 
-    // 2 heróis: um tanque e o Curandeiro.
+    // Dois heróis de classes distintas, sem papel ou classe obrigatórios.
     protected get regrasDeComposicao():RegrasDeComposicao {
-        return { quantidade: 2, papeis: { tanque: 1 }, classesObrigatorias: ['Curandeiro'] };
+        return REGRAS_DE_COMPOSICAO.masmorra;
     }
 
     // Heróis contra o primeiro estágio.
@@ -737,7 +768,7 @@ export class Raid extends Encontro {
 
     // 4 heróis: 1 tanque, 1 Curandeiro e 2 de dano.
     protected get regrasDeComposicao():RegrasDeComposicao {
-        return { quantidade: 4, papeis: { tanque: 1, dano: 2 }, classesObrigatorias: ['Curandeiro'] };
+        return REGRAS_DE_COMPOSICAO.raid;
     }
 
     // Heróis contra o chefe.

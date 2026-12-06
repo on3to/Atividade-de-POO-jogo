@@ -3,8 +3,8 @@ import { PROGRESSAO, CLASSES, type ClasseHeroi, type Papel } from './balanceamen
 import { AcaoInvalidaError, JogadorDuplicadoError, JogadorNaoEncontradoError } from './excecoes.js';
 import type { Habilidade, TipoAlvo } from './habilidades.js';
 import { type EstrategiaCombate, EstrategiaHeroiAtenta, EstrategiaHeroiIniciante } from './ia.js';
-import { Assassino, Barbaro, Curandeiro, Guerreiro, Mago, Paladino, type Personagem, type Jogador } from './personagens.js';
-import { type Equipe, type MotorDeTurnos, Masmorra, type ModoBatalha, RegistroDeCombate, type OuvinteDeEventos, type AoConcluirEncontro, Duelo, Raid } from './batalha.js';
+import { Assassino, Barbaro, Curandeiro, Guerreiro, Mago, Paladino, Personagem, type Jogador } from './personagens.js';
+import { type Equipe, type MotorDeTurnos, Masmorra, type ModoBatalha, type ModoComposicao, type ResultadoValidacaoComposicao, RegistroDeCombate, type OuvinteDeEventos, type AoConcluirEncontro, Duelo, Raid, validarComposicaoDeClasses } from './batalha.js';
 
 // Regras de progressão: converte XP acumulado em nível.
 export class Progressao {
@@ -260,6 +260,7 @@ export class ConversorParaTela {
             id: combatente.id,
             nome: combatente.nome,
             tipo: combatente.tipo,
+            nivel: combatente instanceof Personagem ? combatente.nivel : null,
             vida: combatente.vida,
             vidaMaxima: combatente.vidaMaxima,
             estaVivo: combatente.estaVivo(),
@@ -340,6 +341,7 @@ export interface CombatenteParaTela {
     id:string;
     nome:string;
     tipo:string;
+    nivel:number | null;
     vida:number;
     vidaMaxima:number;
     estaVivo:boolean;
@@ -409,6 +411,11 @@ export class Jogo {
     // Classes disponíveis, com atributos e habilidades, para a tela de cadastro.
     public listarClasses():ClasseParaTela[] {
         return (Object.keys(CLASSES) as ClasseHeroi[]).map((classe) => ConversorParaTela.classe(classe));
+    }
+
+    // A interface consulta as mesmas regras usadas pelos modos ao iniciar uma batalha.
+    public validarComposicao(modo:ModoComposicao, classes:readonly ClasseHeroi[]):ResultadoValidacaoComposicao {
+        return validarComposicaoDeClasses(modo, classes);
     }
 
     // Cria uma conta nova.

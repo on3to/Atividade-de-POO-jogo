@@ -1,10 +1,19 @@
+import type { CharacterData, CharacterId } from "../data/game-data.js";
+
+export interface EldrathCombatAnimationAPI {
+  play(heroId: CharacterId, source: HTMLElement, target: HTMLElement | null): Promise<boolean>;
+  playEnemy(source: HTMLElement, target: HTMLElement): Promise<boolean>;
+  createSprite(hero: CharacterData, className?: string): HTMLDivElement;
+  setFrame(node: HTMLElement, hero: CharacterData, row: number, column: number): void;
+}
+
 (function () {
   "use strict";
 
   const DATA = window.EldrathGameData;
-  const byId = Object.fromEntries(DATA.characters.map(function (hero) { return [hero.id, hero]; }));
+  const byId = new Map(DATA.characters.map(function (hero) { return [hero.id, hero] as const; }));
 
-  function setFrame(node, hero, row, column) {
+  function setFrame(node:HTMLElement, hero:CharacterData, row:number, column:number):void {
     const cols = hero.spriteCols || 6;
     const rows = hero.spriteRows || 8;
     node.style.backgroundImage = "url('" + encodeURI(hero.sprite) + "')";
@@ -12,7 +21,7 @@
     node.style.backgroundPosition = (cols === 1 ? 0 : column / (cols - 1) * 100) + "% " + (rows === 1 ? 0 : row / (rows - 1) * 100) + "%";
   }
 
-  function animateFrames(node, hero, row, count, interval) {
+  function animateFrames(node:HTMLElement, hero:CharacterData, row:number, count:number, interval:number):() => void {
     let frame = 0;
     setFrame(node, hero, row, frame);
     const timer = window.setInterval(function () {
@@ -25,12 +34,13 @@
     };
   }
 
-  function getStage(source, target) {
-    return (source && source.closest(".flow-animation-scene, .flow-battle-board")) ||
+  function getStage(source:Element | null, target:Element | null):HTMLElement | null {
+    const stage = (source && source.closest(".flow-animation-scene, .flow-battle-board")) ||
       (target && target.closest(".flow-animation-scene, .flow-battle-board"));
+    return stage instanceof HTMLElement ? stage : null;
   }
 
-  function placeEffect(stage, target, className) {
+  function placeEffect(stage:HTMLElement | null, target:Element | null, className:string):HTMLSpanElement | null {
     if (!stage || !target) return null;
     const stageRect = stage.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
@@ -43,7 +53,7 @@
     return effect;
   }
 
-  function animateProjectile(stage, source, target) {
+  function animateProjectile(stage:HTMLElement | null, source:HTMLElement | null, target:HTMLElement | null):Promise<void> {
     return new Promise<void>(function (resolve) {
       if (!stage || !source || !target) { resolve(); return; }
       const stageRect = stage.getBoundingClientRect();
@@ -71,8 +81,8 @@
     });
   }
 
-  async function play(heroId, source, target) {
-    const hero = byId[heroId];
+  async function play(heroId:CharacterId, source:HTMLElement, target:HTMLElement | null):Promise<boolean> {
+    const hero = byId.get(heroId);
     if (!hero || !source) return false;
     const stage = getStage(source, target);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -86,17 +96,15 @@
       return true;
     }
 
-    if (hero.id === "curandeiro") {
+    const targetUnit = target && target.closest(".flow-battle-unit, .demo-unit");
+    const targetIsAlly = targetUnit instanceof HTMLElement && targetUnit.classList.contains("hero");
+    if (hero.id === "curandeiro" && targetIsAlly) {
       const stopFrames = animateFrames(source, hero, 2, Math.min(6, hero.spriteCols), 115);
       await new Promise<void>(function (resolve) { window.setTimeout(resolve, reduced ? 180 : 420); });
       let ally = null;
       if (stage) {
-        const sourceUnit = source.closest(".flow-battle-unit, .demo-unit");
-        const sourceSide = sourceUnit && sourceUnit.classList.contains("hero") ? "hero" : "";
         const allies = Array.from(stage.querySelectorAll(".flow-battle-unit.hero .hero-sprite, .demo-unit.hero .hero-sprite"));
-        const requestedUnit = target && target.closest(".flow-battle-unit, .demo-unit");
-        ally = requestedUnit && requestedUnit.classList.contains("hero") ? target :
-          (allies.find(function (sprite) { return sprite !== source && sourceSide; }) || source);
+        ally = target && allies.includes(target) ? target : source;
       }
       placeEffect(stage, ally, "effect-heal");
       await new Promise<void>(function (resolve) { window.setTimeout(resolve, reduced ? 120 : 380); });
@@ -124,7 +132,7 @@
     return true;
   }
 
-  async function playEnemy(source, target) {
+  async function playEnemy(source:HTMLElement, target:HTMLElement):Promise<boolean> {
     if (!source || !target) return false;
     const stage = getStage(source, target);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -142,9 +150,9 @@
     return true;
   }
 
-  function createSprite(hero, className) {
+  function createSprite(hero:CharacterData, className = "hero-sprite"):HTMLDivElement {
     const sprite = document.createElement("div");
-    sprite.className = (className || "hero-sprite") + (hero.spriteCols === 12 ? " cols-12" : "");
+    sprite.className = className + (hero.spriteCols === 12 ? " cols-12" : "");
     setFrame(sprite, hero, 0, 0);
     return sprite;
   }

@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const factories = {    'balanceamento.js': function (module, exports, require) {
+  const factories = {    'game/balanceamento.js': function (module, exports, require) {
 "use strict";
 // Todos os números do jogo, tirados da planilha. Valores ainda abertos têm "A CALIBRAR".
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -145,10 +145,11 @@ exports.MASMORRA = {
 };
 
     },
-    'batalha.js': function (module, exports, require) {
+    'game/batalha.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.Raid = exports.Masmorra = exports.Encontro = exports.Duelo = exports.ModoBatalha = exports.BatalhaAutomatica = exports.RegistroDeCombate = exports.MotorDeTurnos = exports.Equipe = void 0;
+exports.Raid = exports.Masmorra = exports.Encontro = exports.REGRAS_DE_COMPOSICAO = exports.Duelo = exports.ModoBatalha = exports.BatalhaAutomatica = exports.RegistroDeCombate = exports.MotorDeTurnos = exports.Equipe = void 0;
+exports.validarComposicaoDeClasses = validarComposicaoDeClasses;
 // Batalha: turnos, equipes, log e modos de jogo.
 const balanceamento_js_1 = require("./balanceamento.js");
 const excecoes_js_1 = require("./excecoes.js");
@@ -546,6 +547,44 @@ class Duelo extends ModoBatalha {
     }
 }
 exports.Duelo = Duelo;
+// Fonte única das regras de composição, usada pelo motor e pela tela de seleção.
+exports.REGRAS_DE_COMPOSICAO = {
+    duelo: { quantidade: 2, papeis: {}, classesObrigatorias: [], classesDistintas: false },
+    raid: { quantidade: 4, papeis: { tanque: 1, dano: 2 }, classesObrigatorias: ['Curandeiro'], classesDistintas: true },
+    masmorra: { quantidade: 2, papeis: {}, classesObrigatorias: [], classesDistintas: true },
+};
+const NOME_MODO = {
+    duelo: 'Duelo',
+    raid: 'Raid',
+    masmorra: 'Masmorra',
+};
+function nomeDoPapel(papel) {
+    return { tanque: 'tanque', suporte: 'suporte', dano: 'dano' }[papel];
+}
+function avaliarComposicao(nome, classes, regras) {
+    if (classes.length !== regras.quantidade) {
+        return { valid: false, message: `${nome} precisa de ${regras.quantidade} heróis (você escolheu ${classes.length}).` };
+    }
+    if (regras.classesDistintas && new Set(classes).size !== classes.length) {
+        return { valid: false, message: `${nome} não aceita classes repetidas.` };
+    }
+    const faltando = [];
+    for (const [papel, minimo] of Object.entries(regras.papeis)) {
+        const quantos = classes.filter((classe) => balanceamento_js_1.CLASSES[classe].papel === papel).length;
+        if (quantos < minimo)
+            faltando.push(`${minimo} de ${nomeDoPapel(papel)}`);
+    }
+    for (const classe of regras.classesObrigatorias) {
+        if (!classes.includes(classe))
+            faltando.push(`um ${balanceamento_js_1.CLASSES[classe].nomeExibicao}`);
+    }
+    if (faltando.length > 0)
+        return { valid: false, message: `falta ${faltando.join(', ')} na equipe.` };
+    return { valid: true, message: nome === 'Raid' ? 'Composição válida para a Raid.' : 'Equipe válida para este modo.' };
+}
+function validarComposicaoDeClasses(modo, classes) {
+    return avaliarComposicao(NOME_MODO[modo], classes, exports.REGRAS_DE_COMPOSICAO[modo]);
+}
 // Base abstrata dos modos de heróis contra inimigos (Raid e Masmorra).
 class Encontro extends ModoBatalha {
     // Cria o encontro com os heróis do jogador.
@@ -561,26 +600,10 @@ class Encontro extends ModoBatalha {
     }
     // Confere quantidade, classes repetidas, papéis e classes obrigatórias.
     validarParticipantes() {
-        const regras = this.regrasDeComposicao;
-        if (this._herois.length !== regras.quantidade) {
-            throw new excecoes_js_1.BatalhaInvalidaError(`${this.nome} precisa de ${regras.quantidade} heróis (você escolheu ${this._herois.length}).`);
-        }
         const classes = this._herois.map((heroi) => heroi.classe);
-        if (new Set(classes).size !== classes.length) {
-            throw new excecoes_js_1.BatalhaInvalidaError(`${this.nome} não aceita classes repetidas.`);
-        }
-        const faltando = [];
-        for (const [papel, minimo] of Object.entries(regras.papeis)) {
-            const quantos = this._herois.filter((heroi) => heroi.papel === papel).length;
-            if (quantos < minimo)
-                faltando.push(`${minimo} de ${Encontro.nomeDoPapel(papel)}`);
-        }
-        for (const classe of regras.classesObrigatorias) {
-            if (!classes.includes(classe))
-                faltando.push(`um ${balanceamento_js_1.CLASSES[classe].nomeExibicao}`);
-        }
-        if (faltando.length > 0)
-            throw new excecoes_js_1.BatalhaInvalidaError(`falta ${faltando.join(', ')} na equipe.`);
+        const resultado = avaliarComposicao(this.nome, classes, this.regrasDeComposicao);
+        if (!resultado.valid)
+            throw new excecoes_js_1.BatalhaInvalidaError(resultado.message);
     }
     // Equipe dos heróis para uma luta.
     criarEquipeDosHerois() {
@@ -605,10 +628,6 @@ class Encontro extends ModoBatalha {
     heroisVenceram(resultado) {
         return resultado.vencedora !== null && resultado.vencedora.membros.some((membro) => this._herois.includes(membro));
     }
-    // Nome do papel para mensagens.
-    static nomeDoPapel(papel) {
-        return { tanque: 'tanque', suporte: 'suporte', dano: 'dano' }[papel];
-    }
 }
 exports.Encontro = Encontro;
 // Masmorra: 2 heróis enfrentam 3 estágios seguidos, o último com o chefe.
@@ -631,9 +650,9 @@ class Masmorra extends Encontro {
     get totalDeEstagios() {
         return Masmorra.ESTAGIOS.length;
     }
-    // 2 heróis: um tanque e o Curandeiro.
+    // Dois heróis de classes distintas, sem papel ou classe obrigatórios.
     get regrasDeComposicao() {
-        return { quantidade: 2, papeis: { tanque: 1 }, classesObrigatorias: ['Curandeiro'] };
+        return exports.REGRAS_DE_COMPOSICAO.masmorra;
     }
     // Heróis contra o primeiro estágio.
     montarPrimeiraLuta() {
@@ -689,7 +708,7 @@ class Raid extends Encontro {
     }
     // 4 heróis: 1 tanque, 1 Curandeiro e 2 de dano.
     get regrasDeComposicao() {
-        return { quantidade: 4, papeis: { tanque: 1, dano: 2 }, classesObrigatorias: ['Curandeiro'] };
+        return exports.REGRAS_DE_COMPOSICAO.raid;
     }
     // Heróis contra o chefe.
     montarPrimeiraLuta() {
@@ -703,7 +722,7 @@ class Raid extends Encontro {
 exports.Raid = Raid;
 
     },
-    'cenarios.js': function (module, exports, require) {
+    'game/cenarios.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CriptaSombria = exports.CovilDeBrasas = exports.ArenaNeutra = exports.CenarioTematico = exports.Cenario = void 0;
@@ -854,7 +873,7 @@ class CriptaSombria extends CenarioTematico {
 exports.CriptaSombria = CriptaSombria;
 
     },
-    'efeitos.js': function (module, exports, require) {
+    'game/efeitos.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Veneno = exports.Sangramento = exports.ReducaoDeDano = exports.Queimadura = exports.Provocacao = exports.GerenciadorDeEfeitos = exports.Esquiva = exports.EfeitoMarcaDaCinza = exports.EfeitoIntocavel = exports.EfeitoFrenesi = exports.EfeitoDeDanoContinuo = exports.Atordoamento = exports.Efeito = void 0;
@@ -1255,7 +1274,7 @@ class Veneno extends EfeitoDeDanoContinuo {
 exports.Veneno = Veneno;
 
     },
-    'excecoes.js': function (module, exports, require) {
+    'game/excecoes.js': function (module, exports, require) {
 "use strict";
 // Erros de regra do jogo, com mensagem pronta para mostrar na tela.
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1324,7 +1343,7 @@ class JogadorNaoEncontradoError extends ArenaError {
 exports.JogadorNaoEncontradoError = JogadorNaoEncontradoError;
 
     },
-    'habilidades.js': function (module, exports, require) {
+    'game/habilidades.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.MarteloDoJulgamento = exports.Intocavel = exports.ChamadoSagrado = exports.RaioArcano = exports.ChuvaDeMeteoros = exports.BolaDeFogo = exports.SoproFlamejante = exports.Picada = exports.PancadaSismica = exports.MarcaDaCinza = exports.LaminaEnferrujada = exports.GolpeEsmagador = exports.GolpeDevastador = exports.GritoDeGuerra = exports.GolpeDilacerante = exports.GolpeAtordoante = exports.GolpeTelegrafado = exports.Purificar = exports.CuraEmGrupo = exports.Cura = exports.HabilidadeDeCura = exports.Redemoinho = exports.GolpeBrutal = exports.Frenesi = exports.AtaqueBasico = exports.PassoSombrio = exports.LaminaEnvenenada = exports.GolpePelasCostas = exports.HabilidadeDeDano = exports.Habilidade = void 0;
@@ -1891,7 +1910,7 @@ class MarteloDoJulgamento extends HabilidadeDeDano {
 exports.MarteloDoJulgamento = MarteloDoJulgamento;
 
     },
-    'ia.js': function (module, exports, require) {
+    'game/ia.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TabelaAmeaca = exports.EstrategiaMenorVida = exports.EstrategiaHeroiAtenta = exports.EstrategiaHeroiIniciante = exports.EstrategiaChefe = exports.EstrategiaPorAmeaca = void 0;
@@ -2059,7 +2078,7 @@ class TabelaAmeaca {
 exports.TabelaAmeaca = TabelaAmeaca;
 
     },
-    'jogo.js': function (module, exports, require) {
+    'game/jogo.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Jogo = exports.ConversorParaTela = exports.RepositorioLocalStorage = exports.RepositorioEmMemoria = exports.FabricaDePersonagens = exports.Conta = exports.Progressao = void 0;
@@ -2286,6 +2305,7 @@ class ConversorParaTela {
             id: combatente.id,
             nome: combatente.nome,
             tipo: combatente.tipo,
+            nivel: combatente instanceof personagens_js_1.Personagem ? combatente.nivel : null,
             vida: combatente.vida,
             vidaMaxima: combatente.vidaMaxima,
             estaVivo: combatente.estaVivo(),
@@ -2328,6 +2348,10 @@ class Jogo {
     // Classes disponíveis, com atributos e habilidades, para a tela de cadastro.
     listarClasses() {
         return Object.keys(balanceamento_js_1.CLASSES).map((classe) => ConversorParaTela.classe(classe));
+    }
+    // A interface consulta as mesmas regras usadas pelos modos ao iniciar uma batalha.
+    validarComposicao(modo, classes) {
+        return (0, batalha_js_1.validarComposicaoDeClasses)(modo, classes);
     }
     // Cria uma conta nova.
     criarConta(id) {
@@ -2483,7 +2507,7 @@ class Jogo {
 exports.Jogo = Jogo;
 
     },
-    'personagens.js': function (module, exports, require) {
+    'game/personagens.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.GuardiaoCaido = exports.GolemDePedra = exports.Esqueleto = exports.ChefeDaRaid = exports.Chefe = exports.AranhaVenenosa = exports.Inimigo = exports.Paladino = exports.Mago = exports.Guerreiro = exports.Curandeiro = exports.Barbaro = exports.Assassino = exports.Personagem = exports.Jogador = void 0;
@@ -3094,7 +3118,7 @@ class GuardiaoCaido extends Chefe {
 exports.GuardiaoCaido = GuardiaoCaido;
 
     },
-    'game-data.js': function (module, exports, require) {
+    'data/game-data.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 (function () {
@@ -3218,19 +3242,19 @@ Object.defineProperty(exports, "__esModule", { value: true });
     ];
     const maps = {
         arena: {
-            id: "arena", name: "Arena de Areia Negra", image: "assets/dungeons/Arena_1x1_Arena de Areia Negra.png", available: true,
+            id: "arena", name: "Arena de Areia Negra", image: "assets/dungeons/Arena_1x1_Arena de Areia Negra.png", width: 1672, height: 941, available: true,
             description: "Uma arena de combate neutra onde dois campeões se enfrentam em um duelo individual. Aqui, somente a habilidade e a estratégia determinam o vencedor."
         },
         covil: {
-            id: "covil", name: "Covil de Brasas", image: "assets/dungeons/RAID covil-de-brasas.png", available: true,
+            id: "covil", name: "Covil de Brasas", image: "assets/dungeons/RAID covil-de-brasas.png", width: 1679, height: 937, available: true,
             description: "Nas profundezas de um covil tomado pelo fogo e pelas brasas, Eldrath, o Devorador, aguarda aqueles que ousam desafiar seu poder. Apenas uma equipe preparada conseguirá sobreviver."
         },
         cripta: {
-            id: "cripta", name: "Cripta Sombria", image: "assets/dungeons/Masmorras cripta-sombria.png", available: true,
+            id: "cripta", name: "Cripta Sombria", image: "assets/dungeons/Masmorras cripta-sombria.png", width: 1376, height: 768, available: true,
             description: "Uma antiga cripta esquecida, repleta de criaturas que vagam entre as sombras. Aventure-se por seus corredores, enfrente os guardiões e descubra os perigos que aguardam nas profundezas."
         },
         emBreve: {
-            id: "emBreve", name: "Em breve", image: "", available: false,
+            id: "emBreve", name: "Em breve", image: "", width: 16, height: 9, available: false,
             description: "Uma nova região aguarda para ser descoberta. Novos inimigos e desafios serão revelados em futuras atualizações."
         }
     };
@@ -3267,50 +3291,896 @@ Object.defineProperty(exports, "__esModule", { value: true });
             hazard: "Sangramento dura +1 turno; Assassino recebe +10% de dano na Cripta Sombria."
         }
     };
-    function validateRoster(modeId, characterIds) {
-        const mode = modes[modeId];
-        if (!mode)
-            return { valid: false, message: "Escolha um modo para continuar." };
-        if (new Set(characterIds).size !== characterIds.length)
-            return { valid: false, message: "Não é permitido repetir personagens." };
-        if (characterIds.some(function (id) { return !characters.some(function (hero) { return hero.id === id; }); })) {
-            return { valid: false, message: "A equipe contém um personagem desconhecido." };
-        }
-        if (characterIds.length < mode.slots)
-            return { valid: false, message: "Escolha " + (mode.slots - characterIds.length) + " personagem(ns) para completar a equipe." };
-        if (characterIds.length !== mode.slots)
-            return { valid: false, message: "Este modo aceita exatamente " + mode.slots + " personagem(ns)." };
-        if (mode.id === "raid") {
-            const party = characterIds.map(function (id) { return characters.find(function (hero) { return hero.id === id; }); });
-            const tanks = party.filter(function (hero) { return hero.roleType === "tank"; }).length;
-            const healers = party.filter(function (hero) { return hero.roleType === "healer"; }).length;
-            const damage = party.filter(function (hero) { return hero.roleType === "damage"; }).length;
-            if (tanks !== 1)
-                return { valid: false, message: "A Raid exige exatamente 1 Tank. A equipe tem " + tanks + "." };
-            if (healers !== 1)
-                return { valid: false, message: "A Raid exige exatamente 1 Curandeiro. A equipe tem " + healers + "." };
-            if (damage !== 2)
-                return { valid: false, message: "A Raid exige exatamente 2 personagens de dano. A equipe tem " + damage + "." };
-        }
-        if (mode.id === "masmorra") {
-            const party = characterIds.map(function (id) { return characters.find(function (hero) { return hero.id === id; }); });
-            const tanks = party.filter(function (hero) { return hero.roleType === "tank"; }).length;
-            if (tanks !== 1)
-                return { valid: false, message: "A Masmorra exige exatamente 1 Tank. A equipe tem " + tanks + "." };
-            if (!party.some(function (hero) { return hero.id === "curandeiro"; }))
-                return { valid: false, message: "A Masmorra exige um Curandeiro na equipe." };
-        }
-        return { valid: true, message: mode.id === "raid" ? "Composição válida: 1 Tank, 1 Curandeiro e 2 personagens de dano." : "Equipe válida para este modo." };
-    }
-    window.EldrathGameData = { characters: characters, enemies: enemies, maps: maps, stages: stages, dungeons: dungeons, modes: modes, validateRoster: validateRoster };
+    window.EldrathGameData = { characters: characters, enemies: enemies, maps: maps, stages: stages, dungeons: dungeons, modes: modes };
 }());
 
     },
-    'game-engine.js': function (module, exports, require) {
+    'ui/main-scene.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-const balanceamento_js_1 = require("./balanceamento.js");
-const jogo_js_1 = require("./jogo.js");
+function requireElement(id) {
+    const element = document.getElementById(id);
+    if (!element)
+        throw new Error("Elemento obrigatório ausente: " + id);
+    return element;
+}
+function requireCanvasContext(canvas, label) {
+    const context = canvas.getContext("2d");
+    if (!context)
+        throw new Error("O canvas " + label + " não oferece contexto 2D.");
+    return context;
+}
+// ALTERAR AQUI: inserir o nome definitivo do jogo quando a equipe decidir.
+const GAME_TITLE = "Abismo de Eldrath";
+// =========================================================================
+// RENDERIZAÇÃO DO TÍTULO EM DUAS LINHAS (ESTILO PIXEL ART RETRÔ)
+// =========================================================================
+function renderGameTitle() {
+    const container = document.getElementById("gameTitleContainer");
+    if (!container)
+        return;
+    container.setAttribute("aria-label", GAME_TITLE);
+    container.innerHTML = "";
+    const words = GAME_TITLE.trim().split(/\s+/);
+    let lines = [];
+    if (words.length >= 2) {
+        const mid = Math.ceil(words.length / 2);
+        lines = [words.slice(0, mid).join(" "), words.slice(mid).join(" ")];
+    }
+    else {
+        lines = [GAME_TITLE];
+    }
+    lines.forEach((lineText) => {
+        const span = document.createElement("span");
+        span.textContent = lineText;
+        span.className = "retro-title-line block text-xl sm:text-3xl md:text-4xl lg:text-[42px] font-bold uppercase";
+        container.appendChild(span);
+    });
+}
+// =========================================================================
+// MOTOR DE ÁUDIO AMBIENTE & EFEITOS SONOROS (WEB AUDIO API)
+// =========================================================================
+class DarkAudioEngine {
+    constructor() {
+        this.ctx = null;
+        this.muted = true;
+        this.ambientVolume = 0.6;
+        this.sfxVolume = 0.75;
+        this.ambientGain = null;
+        this.initialized = false;
+    }
+    init() {
+        if (this.initialized)
+            return;
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx)
+                return;
+            this.ctx = new AudioCtx();
+            this.ambientGain = this.ctx.createGain();
+            this.ambientGain.gain.value = 0;
+            this.ambientGain.connect(this.ctx.destination);
+            // Drone grave da caverna
+            const osc1 = this.ctx.createOscillator();
+            const osc2 = this.ctx.createOscillator();
+            const filter = this.ctx.createBiquadFilter();
+            osc1.type = "sawtooth";
+            osc2.type = "triangle";
+            osc1.frequency.value = 46;
+            osc2.frequency.value = 69;
+            filter.type = "lowpass";
+            filter.frequency.value = 135;
+            const droneGain = this.ctx.createGain();
+            droneGain.gain.value = 0.16;
+            osc1.connect(filter);
+            osc2.connect(filter);
+            filter.connect(droneGain);
+            droneGain.connect(this.ambientGain);
+            osc1.start();
+            osc2.start();
+            // Crepitar das tochas e magma
+            const bufferSize = this.ctx.sampleRate * 2;
+            const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+            const data = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                const r = Math.random();
+                data[i] = r > 0.992 ? (Math.random() * 2 - 1) * 0.75 : (Math.random() * 2 - 1) * 0.04;
+            }
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = noiseBuffer;
+            noise.loop = true;
+            const crackleFilter = this.ctx.createBiquadFilter();
+            crackleFilter.type = "bandpass";
+            crackleFilter.frequency.value = 950;
+            crackleFilter.Q.value = 1.6;
+            const crackleGain = this.ctx.createGain();
+            crackleGain.gain.value = 0.22;
+            noise.connect(crackleFilter);
+            crackleFilter.connect(crackleGain);
+            crackleGain.connect(this.ambientGain);
+            noise.start();
+            this.initialized = true;
+        }
+        catch (e) { }
+    }
+    updateVolumes() {
+        if (!this.initialized || !this.ambientGain || !this.ctx)
+            return;
+        const target = this.muted ? 0 : this.ambientVolume * 0.45;
+        this.ambientGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+    }
+    playHover() {
+        if (this.muted)
+            return;
+        if (!this.initialized)
+            this.init();
+        if (!this.ctx)
+            return;
+        try {
+            if (this.ctx.state === "suspended")
+                this.ctx.resume();
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = "square";
+            osc.frequency.setValueAtTime(220, now);
+            osc.frequency.exponentialRampToValueAtTime(310, now + 0.045);
+            gain.gain.setValueAtTime(this.sfxVolume * 0.07, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.055);
+        }
+        catch (e) { }
+    }
+    playClick() {
+        if (this.muted)
+            return;
+        if (!this.initialized)
+            this.init();
+        if (!this.ctx)
+            return;
+        try {
+            if (this.ctx.state === "suspended")
+                this.ctx.resume();
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(175, now);
+            osc.frequency.exponentialRampToValueAtTime(82, now + 0.11);
+            gain.gain.setValueAtTime(this.sfxVolume * 0.15, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.13);
+        }
+        catch (e) { }
+    }
+}
+const audioEngine = new DarkAudioEngine();
+// =========================================================================
+// CONFIGURAÇÃO DO CANVAS PIXEL ART & HELPERS DE DESENHO
+// =========================================================================
+const LOGICAL_W = 440;
+const LOGICAL_H = 248;
+const CX = Math.floor(LOGICAL_W / 2);
+const canvas = requireElement("dungeonCanvas");
+const ctx = requireCanvasContext(canvas, "principal");
+ctx.imageSmoothingEnabled = false;
+const bgCanvas = document.createElement("canvas");
+bgCanvas.width = LOGICAL_W;
+bgCanvas.height = LOGICAL_H;
+const bgCtx = requireCanvasContext(bgCanvas, "auxiliar");
+bgCtx.imageSmoothingEnabled = false;
+let darknessLevel = 2;
+let fxLevel = 2;
+let ambientParticles = [];
+let lastTime = performance.now();
+const torches = [
+    {
+        rx: 0.114,
+        ry: 0.435,
+        flickerPhase: 0.4,
+        flickerSpeed: 7.4,
+        intensity: 1,
+        flameHeight: 1,
+        flameWidth: 1,
+        sway: 0,
+        sparks: []
+    },
+    {
+        rx: 0.886,
+        ry: 0.435,
+        flickerPhase: 2.7,
+        flickerSpeed: 6.9,
+        intensity: 1,
+        flameHeight: 1,
+        flameWidth: 1,
+        sway: 0,
+        sparks: []
+    }
+];
+function pxRect(targetCtx, x, y, w, h, color) {
+    targetCtx.fillStyle = color;
+    targetCtx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+function pxPoly(targetCtx, points, color) {
+    targetCtx.fillStyle = color;
+    targetCtx.beginPath();
+    points.forEach((pt, idx) => {
+        if (idx === 0)
+            targetCtx.moveTo(Math.round(pt[0]), Math.round(pt[1]));
+        else
+            targetCtx.lineTo(Math.round(pt[0]), Math.round(pt[1]));
+    });
+    targetCtx.closePath();
+    targetCtx.fill();
+}
+function drawStalactite(targetCtx, x, y, w, h) {
+    pxPoly(targetCtx, [[x, y], [x + w, y], [x + Math.floor(w * 0.52), y + h]], "#090612");
+    pxPoly(targetCtx, [[x + 1, y], [x + Math.floor(w * 0.48), y], [x + Math.floor(w * 0.5), y + h - 2]], "#1a132b");
+}
+function drawStalagmite(targetCtx, x, y, w, h) {
+    pxPoly(targetCtx, [[x, y], [x + w, y], [x + Math.floor(w * 0.48), y - h]], "#0a0714");
+    pxPoly(targetCtx, [[x + 1, y], [x + Math.floor(w * 0.45), y], [x + Math.floor(w * 0.48), y - h + 2]], "#1d1530");
+}
+function drawPixelCobweb(targetCtx, isRight) {
+    const originX = isRight ? LOGICAL_W - 1 : 0;
+    const dir = isRight ? -1 : 1;
+    targetCtx.strokeStyle = "rgba(175, 168, 204, 0.24)";
+    targetCtx.lineWidth = 1;
+    const rays = [
+        [68, 8],
+        [62, 24],
+        [48, 38],
+        [30, 50],
+        [10, 58]
+    ];
+    rays.forEach(([dx, dy]) => {
+        targetCtx.beginPath();
+        targetCtx.moveTo(originX, 0);
+        targetCtx.lineTo(originX + dir * dx, dy);
+        targetCtx.stroke();
+    });
+    [0.32, 0.58, 0.85].forEach((scale) => {
+        targetCtx.beginPath();
+        rays.forEach(([dx, dy], i) => {
+            const px = originX + dir * Math.round(dx * scale);
+            const py = Math.round(dy * scale);
+            if (i === 0)
+                targetCtx.moveTo(px, py);
+            else
+                targetCtx.lineTo(px, py);
+        });
+        targetCtx.stroke();
+    });
+}
+function drawHangingChain(targetCtx, x, yTop, links) {
+    for (let i = 0; i < links; i++) {
+        const y = yTop + i * 5;
+        pxRect(targetCtx, x - 2, y, 5, 4, "#0b0814");
+        pxRect(targetCtx, x - 1, y + 1, 3, 2, "#2f2647");
+        pxRect(targetCtx, x, y + 1, 1, 2, "#120d1f");
+    }
+}
+function drawTorchBracket(targetCtx, tx, ty) {
+    pxRect(targetCtx, tx - 3, ty + 2, 6, 4, "#0d0914");
+    pxRect(targetCtx, tx - 2, ty + 3, 4, 2, "#3c2e4f");
+    pxRect(targetCtx, tx - 2, ty - 2, 4, 18, "#2b1c14");
+    pxRect(targetCtx, tx - 1, ty - 2, 2, 18, "#4d3324");
+    pxRect(targetCtx, tx - 4, ty - 4, 8, 4, "#17111f");
+    pxRect(targetCtx, tx - 3, ty - 3, 6, 2, "#5c4230");
+}
+// =========================================================================
+// CONSTRUÇÃO DA CAMADA ESTÁTICA DA CAVERNA DO DRAGÃO
+// =========================================================================
+function buildDragonCaveStaticLayer() {
+    // Fundo base escuro roxo-azulado
+    pxRect(bgCtx, 0, 0, LOGICAL_W, LOGICAL_H, "#080510");
+    // Câmara profunda ao fundo
+    pxRect(bgCtx, 92, 24, 256, 134, "#0e0a1a");
+    pxRect(bgCtx, 114, 34, 212, 120, "#120d21");
+    // Paredões rochosos em perspectiva (esquerda e direita)
+    pxPoly(bgCtx, [[0, 0], [116, 26], [116, 162], [0, 212]], "#110c1f");
+    pxPoly(bgCtx, [[LOGICAL_W, 0], [324, 26], [324, 162], [LOGICAL_W, 212]], "#110c1f");
+    // Pilastras rochosas intermediárias com relevo
+    pxPoly(bgCtx, [[22, 12], [74, 22], [74, 184], [22, 202]], "#18112b");
+    pxPoly(bgCtx, [[74, 22], [86, 25], [86, 178], [74, 184]], "#0c0817");
+    pxPoly(bgCtx, [[366, 12], [418, 22], [418, 202], [366, 184]], "#18112b");
+    pxPoly(bgCtx, [[354, 25], [366, 22], [366, 184], [354, 178]], "#0c0817");
+    // Blocos e texturas de rocha nas paredes
+    const rockBlocks = [
+        [28, 42, 38, 16], [32, 64, 34, 18], [26, 132, 42, 20], [30, 158, 36, 18],
+        [374, 42, 38, 16], [372, 64, 34, 18], [372, 132, 42, 20], [374, 158, 36, 18]
+    ];
+    rockBlocks.forEach(([bx, by, bw, bh]) => {
+        pxRect(bgCtx, bx, by, bw, bh, "#211838");
+        pxRect(bgCtx, bx + 1, by + 1, bw - 2, 2, "#2f234f");
+        pxRect(bgCtx, bx, by + bh - 2, bw, 2, "#0b0714");
+    });
+    // Teto rochoso da caverna
+    pxPoly(bgCtx, [[0, 0], [LOGICAL_W, 0], [335, 34], [105, 34]], "#090612");
+    // Piso de pedra em perspectiva até o abismo
+    pxPoly(bgCtx, [[0, 212], [116, 162], [324, 162], [LOGICAL_W, 212], [LOGICAL_W, LOGICAL_H], [0, LOGICAL_H]], "#130e21");
+    // Lajes e fissuras do chão em perspectiva
+    const floorRows = [168, 178, 190, 204, 220, 236];
+    floorRows.forEach((fy, idx) => {
+        pxRect(bgCtx, 0, fy, LOGICAL_W, 1, "#080510");
+        if (idx % 2 === 1) {
+            pxRect(bgCtx, 88 + idx * 8, fy + 1, 22, 1, "#2a1e45");
+            pxRect(bgCtx, 310 - idx * 8, fy + 1, 22, 1, "#2a1e45");
+        }
+    });
+    // Veios sutis de brasa nas rachaduras do chão
+    pxRect(bgCtx, 136, 183, 18, 2, "#9e3314");
+    pxRect(bgCtx, 286, 195, 22, 2, "#9e3314");
+    pxRect(bgCtx, 165, 212, 14, 1, "#c94a1a");
+    // Estalactites no teto e estalagmites no chão
+    drawStalactite(bgCtx, 96, 24, 10, 24);
+    drawStalactite(bgCtx, 128, 30, 8, 18);
+    drawStalactite(bgCtx, 302, 30, 8, 18);
+    drawStalactite(bgCtx, 332, 24, 10, 24);
+    drawStalagmite(bgCtx, 88, 176, 10, 22);
+    drawStalagmite(bgCtx, 342, 176, 10, 22);
+    drawStalagmite(bgCtx, 42, 224, 14, 26);
+    drawStalagmite(bgCtx, 386, 224, 14, 26);
+    // Correntes gigantes penduradas
+    drawHangingChain(bgCtx, 124, 34, 9);
+    drawHangingChain(bgCtx, 316, 34, 9);
+    // Teias de aranha nos cantos superiores
+    drawPixelCobweb(bgCtx, false);
+    drawPixelCobweb(bgCtx, true);
+    // Caveiras no canto inferior esquerdo
+    pxRect(bgCtx, 74, 206, 9, 8, "#6a627d");
+    pxRect(bgCtx, 76, 209, 2, 2, "#0d0914");
+    pxRect(bgCtx, 80, 209, 2, 2, "#0d0914");
+    pxRect(bgCtx, 75, 214, 7, 3, "#4e475e");
+    pxRect(bgCtx, 85, 209, 8, 7, "#585169");
+    pxRect(bgCtx, 87, 211, 2, 2, "#0d0914");
+    pxRect(bgCtx, 90, 211, 2, 2, "#0d0914");
+    // Espada cravada e escudo caído no canto inferior direito
+    pxRect(bgCtx, 336, 207, 9, 11, "#39324a");
+    pxRect(bgCtx, 338, 209, 5, 7, "#544a6b");
+    pxRect(bgCtx, 352, 198, 2, 18, "#7e7594");
+    pxRect(bgCtx, 349, 203, 8, 2, "#5c4a38");
+    // Suportes das duas tochas nas paredes laterais
+    drawTorchBracket(bgCtx, Math.round(torches[0].rx * LOGICAL_W), Math.round(torches[0].ry * LOGICAL_H));
+    drawTorchBracket(bgCtx, Math.round(torches[1].rx * LOGICAL_W), Math.round(torches[1].ry * LOGICAL_H));
+}
+// =========================================================================
+// LAGO DE MAGMA, TESOURO E DRAGÃO ANCIÃO DA REFERÊNCIA (image_716824.jpg)
+// =========================================================================
+function drawMagmaAndDragonLair(timeSec) {
+    const breath = Math.sin(timeSec * 2.1);
+    const wingShift = Math.round(Math.sin(timeSec * 1.9) * 2.0);
+    const bodyBob = Math.round(breath * 1.1);
+    const lavaPulse = 0.85 + Math.sin(timeSec * 3.2) * 0.15;
+    // 1. Halo de contraluz quente da lava atrás do dragão
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    const backGlow = ctx.createRadialGradient(CX, 126, 8, CX, 126, 108);
+    backGlow.addColorStop(0, `rgba(255, 110, 28, ${(0.34 * lavaPulse).toFixed(2)})`);
+    backGlow.addColorStop(0.55, `rgba(170, 42, 16, ${(0.18 * lavaPulse).toFixed(2)})`);
+    backGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = backGlow;
+    ctx.fillRect(CX - 115, 28, 230, 155);
+    ctx.restore();
+    // 2. Plataforma de lava incandescente sob o dragão (subida para y=144 para dar folga aos botões)
+    const lavaX = 128;
+    const lavaY = 144;
+    const lavaW = 184;
+    const lavaH = 12;
+    pxRect(ctx, lavaX - 3, lavaY - 2, lavaW + 6, lavaH + 4, "#240a08");
+    pxRect(ctx, lavaX, lavaY, lavaW, lavaH, "#b83512");
+    pxRect(ctx, lavaX + 4, lavaY + 2, lavaW - 8, lavaH - 4, "#e8631a");
+    pxRect(ctx, lavaX + 12, lavaY + 4, lavaW - 24, 4, "#ffae34");
+    // 3. Monte de tesouro dourado e ovo de dragão rachado à esquerda
+    const goldX = 134;
+    const goldY = 148;
+    pxPoly(ctx, [[goldX, goldY], [goldX + 24, goldY - 10], [goldX + 48, goldY]], "#7d5c18");
+    pxPoly(ctx, [[goldX + 5, goldY], [goldX + 24, goldY - 8], [goldX + 41, goldY]], "#b88a28");
+    pxRect(ctx, goldX + 20, goldY - 5, 3, 2, "#ffe169");
+    pxRect(ctx, goldX + 26, goldY - 4, 2, 2, "#ffe169");
+    pxRect(ctx, goldX + 18, goldY - 3, 2, 2, "#ff3b5c");
+    pxRect(ctx, goldX + 30, goldY - 3, 2, 2, "#3dff8b");
+    // Ovo de dragão escuro com fissura de brasa
+    pxRect(ctx, goldX + 8, goldY - 11, 7, 11, "#191229");
+    pxRect(ctx, goldX + 9, goldY - 12, 5, 1, "#2f244a");
+    pxRect(ctx, goldX + 11, goldY - 8, 2, 5, "#ff7b1c");
+    pxRect(ctx, goldX + 12, goldY - 6, 1, 2, "#ffe066");
+    // 4. CAUDA ESPINHOSA CURVADA À DIREITA
+    const tailSway = Math.round(Math.cos(timeSec * 2.0) * 1.4);
+    pxPoly(ctx, [
+        [240, 139 + bodyBob],
+        [272, 141 + tailSway],
+        [292, 128 + tailSway],
+        [300, 116 + tailSway],
+        [286, 118 + tailSway],
+        [268, 130 + tailSway],
+        [240, 130 + bodyBob]
+    ], "#1b132b");
+    pxPoly(ctx, [
+        [272, 141 + tailSway],
+        [292, 128 + tailSway],
+        [288, 127 + tailSway],
+        [270, 137 + tailSway]
+    ], "#362854");
+    pxPoly(ctx, [[264, 131 + tailSway], [267, 124 + tailSway], [271, 130 + tailSway]], "#4c3973");
+    pxPoly(ctx, [[275, 126 + tailSway], [278, 119 + tailSway], [282, 125 + tailSway]], "#4c3973");
+    pxPoly(ctx, [[290, 119 + tailSway], [302, 108 + tailSway], [305, 122 + tailSway]], "#5a4585");
+    // 5. ASAS ABERTAS COM MEMBRANAS AVERMELHADAS E FALANGES
+    const lWingTipX = 128;
+    const lWingTipY = 100 + wingShift;
+    const lElbowX = 158;
+    const lElbowY = 74 + Math.round(wingShift * 0.7);
+    const lShoulderX = 198;
+    const lShoulderY = 100 + bodyBob;
+    pxPoly(ctx, [
+        [lShoulderX, lShoulderY],
+        [lElbowX, lElbowY],
+        [lWingTipX, lWingTipY],
+        [143, 119 + wingShift],
+        [162, 113 + wingShift],
+        [179, 122 + bodyBob],
+        [194, 124 + bodyBob]
+    ], "#150e24");
+    pxPoly(ctx, [
+        [lShoulderX - 2, lShoulderY + 3],
+        [lElbowX + 1, lElbowY + 4],
+        [lWingTipX + 6, lWingTipY + 3],
+        [147, 115 + wingShift],
+        [164, 109 + wingShift],
+        [181, 118 + bodyBob]
+    ], "#4a1e24");
+    ctx.strokeStyle = "#d97848";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(lShoulderX, lShoulderY);
+    ctx.lineTo(lElbowX, lElbowY);
+    ctx.lineTo(lWingTipX, lWingTipY);
+    ctx.moveTo(lElbowX, lElbowY);
+    ctx.lineTo(150, 115 + wingShift);
+    ctx.moveTo(lElbowX, lElbowY);
+    ctx.lineTo(173, 119 + bodyBob);
+    ctx.stroke();
+    pxPoly(ctx, [[lElbowX - 2, lElbowY], [lElbowX - 5, lElbowY - 5], [lElbowX + 2, lElbowY - 1]], "#9e94b0");
+    const rWingTipX = 320;
+    const rWingTipY = 98 + wingShift;
+    const rElbowX = 284;
+    const rElbowY = 72 + Math.round(wingShift * 0.7);
+    const rShoulderX = 240;
+    const rShoulderY = 100 + bodyBob;
+    pxPoly(ctx, [
+        [rShoulderX, rShoulderY],
+        [rElbowX, rElbowY],
+        [rWingTipX, rWingTipY],
+        [304, 117 + wingShift],
+        [284, 111 + wingShift],
+        [263, 120 + bodyBob],
+        [246, 122 + bodyBob]
+    ], "#150e24");
+    pxPoly(ctx, [
+        [rShoulderX + 2, rShoulderY + 3],
+        [rElbowX - 1, rElbowY + 4],
+        [rWingTipX - 6, rWingTipY + 3],
+        [300, 113 + wingShift],
+        [282, 107 + wingShift],
+        [261, 116 + bodyBob]
+    ], "#4a1e24");
+    ctx.strokeStyle = "#d97848";
+    ctx.beginPath();
+    ctx.moveTo(rShoulderX, rShoulderY);
+    ctx.lineTo(rElbowX, rElbowY);
+    ctx.lineTo(rWingTipX, rWingTipY);
+    ctx.moveTo(rElbowX, rElbowY);
+    ctx.lineTo(293, 113 + wingShift);
+    ctx.moveTo(rElbowX, rElbowY);
+    ctx.lineTo(269, 117 + bodyBob);
+    ctx.stroke();
+    pxPoly(ctx, [[rElbowX - 2, rElbowY - 1], [rElbowX + 4, rElbowY - 5], [rElbowX + 2, rElbowY]], "#9e94b0");
+    // 6. CORPO CENTRAL, PESCOÇO E PLACAS PEITORAIS EM BRASA
+    pxPoly(ctx, [
+        [194, 144],
+        [192, 120 + bodyBob],
+        [204, 95 + bodyBob],
+        [210, 77 + bodyBob],
+        [228, 77 + bodyBob],
+        [236, 95 + bodyBob],
+        [248, 120 + bodyBob],
+        [246, 144]
+    ], "#1a122b");
+    pxPoly(ctx, [[183, 144], [187, 124 + bodyBob], [198, 120 + bodyBob], [202, 144]], "#24193b");
+    pxPoly(ctx, [[257, 144], [253, 124 + bodyBob], [242, 120 + bodyBob], [238, 144]], "#24193b");
+    for (let sy = 102; sy <= 136; sy += 6) {
+        pxRect(ctx, 198, sy + bodyBob, 3, 3, "#362757");
+        pxRect(ctx, 239, sy + bodyBob, 3, 3, "#362757");
+    }
+    for (let ny = 77; ny <= 95; ny += 5) {
+        pxPoly(ctx, [[228, ny + bodyBob], [234, ny - 2 + bodyBob], [231, ny + 3 + bodyBob]], "#4f3b78");
+    }
+    const glowHeat = 0.78 + Math.sin(timeSec * 3.4) * 0.22;
+    for (let p = 0; p < 10; p++) {
+        const py = 83 + p * 6 + bodyBob;
+        const pw = p < 3 ? 14 : p < 7 ? 20 : 24;
+        const px = CX - Math.floor(pw / 2);
+        pxRect(ctx, px, py, pw, 4, "#31244d");
+        pxRect(ctx, px + 2, py + 1, pw - 4, 2, glowHeat > 0.85 ? "#ff7b29" : "#d94e1f");
+        pxRect(ctx, px + 1, py + 4, pw - 2, 1, "#120c1f");
+    }
+    // 7. GARRAS APOIADAS NA BORDA DA LAVA
+    const clawGroups = [185, 198, 232, 245];
+    clawGroups.forEach((gx) => {
+        pxRect(ctx, gx, 143, 2, 3, "#d9d2e6");
+        pxRect(ctx, gx + 4, 143, 2, 3, "#d9d2e6");
+        pxRect(ctx, gx + 8, 143, 2, 3, "#d9d2e6");
+    });
+    // 8. CABEÇA DO DRAGÃO VOLTADA PARA A ESQUERDA COM CHIFRES LONGOS
+    const headX = CX;
+    const headY = 73 + bodyBob;
+    pxPoly(ctx, [[headX + 2, headY - 4], [headX + 13, headY - 22], [headX + 17, headY - 20], [headX + 8, headY - 2]], "#291e40");
+    pxPoly(ctx, [[headX + 8, headY - 2], [headX + 22, headY - 18], [headX + 25, headY - 15], [headX + 13, headY + 1]], "#382957");
+    pxRect(ctx, headX + 13, headY - 23, 3, 2, "#cfc7de");
+    pxRect(ctx, headX + 22, headY - 19, 3, 2, "#cfc7de");
+    pxPoly(ctx, [
+        [headX - 21, headY - 2],
+        [headX - 21, headY - 8],
+        [headX - 8, headY - 11],
+        [headX + 10, headY - 9],
+        [headX + 12, headY + 2],
+        [headX - 8, headY + 2]
+    ], "#221836");
+    pxRect(ctx, headX - 19, headY - 8, 14, 2, "#46346b");
+    pxPoly(ctx, [[headX - 20, headY - 8], [headX - 22, headY - 12], [headX - 17, headY - 8]], "#9e94b0");
+    const jawOpen = Math.sin(timeSec * 2.1) > 0.35 ? 2 : 1;
+    pxPoly(ctx, [
+        [headX - 19, headY + 2 + jawOpen],
+        [headX + 6, headY + 2 + jawOpen],
+        [headX + 4, headY + 6 + jawOpen],
+        [headX - 17, headY + 5 + jawOpen]
+    ], "#1b132b");
+    pxRect(ctx, headX - 18, headY, 17, 2 + jawOpen, "#a82414");
+    for (let tx = headX - 18; tx <= headX - 5; tx += 4) {
+        pxRect(ctx, tx, headY, 2, 2, "#f2ecf7");
+        pxRect(ctx, tx + 1, headY + 1 + jawOpen, 2, 2, "#f2ecf7");
+    }
+    pxRect(ctx, headX - 8, headY - 7, 4, 3, "#ff3b1f");
+    pxRect(ctx, headX - 7, headY - 7, 2, 3, "#ffd447");
+    if (Math.sin(timeSec * 3.5) > -0.2) {
+        const puff = Math.round((timeSec * 12) % 8);
+        pxRect(ctx, headX - 23 - puff, headY - 6 - Math.floor(puff * 0.4), 2, 2, "rgba(255, 140, 40, 0.75)");
+    }
+}
+// =========================================================================
+// PARTÍCULAS E FAGULHAS DAS TOCHAS
+// =========================================================================
+function initParticles() {
+    ambientParticles = [];
+    for (let i = 0; i < 36; i++) {
+        ambientParticles.push({
+            x: Math.random() * LOGICAL_W,
+            y: Math.random() * LOGICAL_H,
+            vx: (Math.random() - 0.5) * 3.0,
+            vy: -1.2 - Math.random() * 2.5,
+            size: Math.random() > 0.8 ? 2 : 1,
+            alpha: 0.2 + Math.random() * 0.35,
+            isEmber: Math.random() > 0.55,
+            phase: Math.random() * Math.PI * 2
+        });
+    }
+}
+function updateSimulation(dt, timeSec) {
+    torches.forEach((t) => {
+        t.flickerPhase += dt * t.flickerSpeed;
+        const w1 = Math.sin(t.flickerPhase);
+        const w2 = Math.sin(t.flickerPhase * 2.37 + 1.1);
+        const w3 = Math.cos(t.flickerPhase * 4.13);
+        t.intensity = 0.92 + w1 * 0.06 + w2 * 0.04 + w3 * 0.025;
+        t.flameHeight = 0.94 + w1 * 0.13 + w3 * 0.08;
+        t.flameWidth = 0.95 + w2 * 0.09;
+        t.sway = w1 * 1.45 + w3 * 0.7;
+        const sparkChance = fxLevel === 0 ? 0.16 : fxLevel === 1 ? 0.48 : 0.88;
+        if (Math.random() < sparkChance) {
+            const tx = t.rx * LOGICAL_W;
+            const ty = t.ry * LOGICAL_H - 5;
+            t.sparks.push({
+                x: tx + (Math.random() - 0.5) * 6,
+                y: ty - Math.random() * 4,
+                vx: (Math.random() - 0.5) * 8 + t.sway * 1.5,
+                vy: -12 - Math.random() * 16,
+                life: 0.45 + Math.random() * 0.55,
+                color: Math.random() > 0.38 ? "#ffb03a" : "#ff5514"
+            });
+        }
+        for (let i = t.sparks.length - 1; i >= 0; i--) {
+            const s = t.sparks[i];
+            s.x += s.vx * dt;
+            s.y += s.vy * dt;
+            s.vx += Math.sin(timeSec * 10 + i) * 6 * dt;
+            s.life -= dt;
+            if (s.life <= 0)
+                t.sparks.splice(i, 1);
+        }
+    });
+    const avgIntensity = (torches[0].intensity + torches[1].intensity) * 0.5;
+    const glowAlpha = Math.max(0.22, Math.min(0.48, (avgIntensity - 0.72) * 1.15));
+    const glowSize = Math.round(13 + (avgIntensity - 0.85) * 28);
+    document.documentElement.style.setProperty("--title-glow-alpha", glowAlpha.toFixed(2));
+    document.documentElement.style.setProperty("--title-glow-size", `${glowSize}px`);
+    const activeCount = fxLevel === 0 ? 10 : fxLevel === 1 ? 22 : ambientParticles.length;
+    for (let i = 0; i < activeCount; i++) {
+        const p = ambientParticles[i];
+        p.x += (p.vx + Math.sin(timeSec * 1.3 + p.phase) * 2.2) * dt;
+        p.y += p.vy * dt;
+        if (p.y < 0) {
+            p.y = LOGICAL_H;
+            p.x = Math.random() * LOGICAL_W;
+        }
+        if (p.x < 0)
+            p.x = LOGICAL_W;
+        if (p.x > LOGICAL_W)
+            p.x = 0;
+    }
+}
+function drawPixelFlame(t) {
+    const tx = Math.round(t.rx * LOGICAL_W);
+    const ty = Math.round(t.ry * LOGICAL_H - 3);
+    const hScale = t.flameHeight;
+    const wScale = t.flameWidth;
+    const sway = t.sway;
+    const outerH = Math.round(18 * hScale);
+    const outerW = Math.round(10 * wScale);
+    for (let y = 0; y < outerH; y++) {
+        const progress = y / outerH;
+        const rowW = Math.max(1, Math.round(outerW * Math.sin((1 - progress * 0.85) * Math.PI * 0.72)));
+        const offsetX = Math.round(sway * Math.pow(progress, 1.4));
+        pxRect(ctx, tx - Math.floor(rowW / 2) + offsetX, ty - y, rowW, 1, "#c9350e");
+    }
+    const midH = Math.round(13 * hScale);
+    const midW = Math.round(7 * wScale);
+    for (let y = 1; y < midH; y++) {
+        const progress = y / midH;
+        const rowW = Math.max(1, Math.round(midW * (1 - progress * 0.85)));
+        const offsetX = Math.round(sway * 0.75 * Math.pow(progress, 1.3));
+        pxRect(ctx, tx - Math.floor(rowW / 2) + offsetX, ty - y, rowW, 1, "#ff8619");
+    }
+    const coreH = Math.round(8 * hScale);
+    const coreW = Math.round(4 * wScale);
+    for (let y = 1; y < coreH; y++) {
+        const progress = y / coreH;
+        const rowW = Math.max(1, Math.round(coreW * (1 - progress * 0.8)));
+        const offsetX = Math.round(sway * 0.4 * progress);
+        const col = y < coreH * 0.45 ? "#fff7b8" : "#ffd447";
+        pxRect(ctx, tx - Math.floor(rowW / 2) + offsetX, ty - y, rowW, 1, col);
+    }
+    const tipY = ty - outerH - (Math.sin(t.flickerPhase * 1.8) > 0 ? 2 : 1);
+    const tipX = tx + Math.round(sway * 1.25);
+    pxRect(ctx, tipX, tipY, 1, 2, "#ff8619");
+}
+function renderFrame(timeMs) {
+    const timeSec = (timeMs || performance.now()) * 0.001;
+    const dt = Math.min(0.05, ((timeMs || performance.now()) - lastTime) * 0.001 || 0.016);
+    lastTime = timeMs || performance.now();
+    updateSimulation(dt, timeSec);
+    // 1. Cenário estático da caverna
+    ctx.drawImage(bgCanvas, 0, 0);
+    // 2. Lago de magma, tesouro e dragão ancião
+    drawMagmaAndDragonLair(timeSec);
+    // 3. Iluminação dinâmica das tochas nas rochas laterais
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    const lightReach = darknessLevel === 2 ? 62 : darknessLevel === 1 ? 72 : 84;
+    torches.forEach((t) => {
+        const tx = t.rx * LOGICAL_W;
+        const ty = t.ry * LOGICAL_H - 6;
+        const radius = Math.max(14, (lightReach + Math.sin(t.flickerPhase * 1.3) * 4) * t.intensity);
+        const grad = ctx.createRadialGradient(tx, ty, 2, tx, ty, radius);
+        grad.addColorStop(0, "rgba(255, 180, 70, 0.50)");
+        grad.addColorStop(0.32, "rgba(235, 95, 22, 0.26)");
+        grad.addColorStop(0.68, "rgba(130, 35, 15, 0.10)");
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(Math.round(tx - radius), Math.round(ty - radius), Math.round(radius * 2), Math.round(radius * 2));
+        // Reflexo quente no piso
+        const floorY = LOGICAL_H * 0.84;
+        const floorGrad = ctx.createRadialGradient(tx, floorY, 2, tx, floorY, radius * 0.85);
+        floorGrad.addColorStop(0, "rgba(255, 120, 30, 0.14)");
+        floorGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = floorGrad;
+        ctx.fillRect(Math.round(tx - radius), Math.round(floorY - radius * 0.5), Math.round(radius * 2), Math.round(radius));
+    });
+    ctx.restore();
+    // 4. Chamas animadas e fagulhas das duas tochas
+    torches.forEach((t) => drawPixelFlame(t));
+    torches.forEach((t) => {
+        t.sparks.forEach((s) => pxRect(ctx, s.x, s.y, 1, 1, s.color));
+    });
+    // 5. Partículas sutis no ar da caverna
+    const activeCount = fxLevel === 0 ? 10 : fxLevel === 1 ? 22 : ambientParticles.length;
+    for (let i = 0; i < activeCount; i++) {
+        const p = ambientParticles[i];
+        ctx.fillStyle = p.isEmber
+            ? `rgba(255, 132, 36, ${p.alpha})`
+            : `rgba(170, 160, 205, ${p.alpha * 0.7})`;
+        ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
+    }
+    // 6. Oscilação sutil da escuridão ambiente
+    const baseDark = darknessLevel === 2 ? 0.22 : darknessLevel === 1 ? 0.11 : 0.03;
+    const pulse = baseDark + Math.sin(timeSec * 1.7) * 0.025;
+    ctx.fillStyle = `rgba(6, 3, 14, ${pulse.toFixed(3)})`;
+    ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+    requestAnimationFrame(renderFrame);
+}
+// =========================================================================
+// CONTROLES DE INTERFACE E CONFIGURAÇÕES
+// =========================================================================
+function updateVignette() {
+    const overlay = document.getElementById("vignetteOverlay");
+    if (!overlay)
+        return;
+    if (darknessLevel === 2) {
+        overlay.style.background =
+            "radial-gradient(circle at 50% 48%, rgba(4,2,10,0.08) 32%, rgba(2,1,6,0.82) 76%, rgba(0,0,2,0.98) 100%)";
+    }
+    else if (darknessLevel === 1) {
+        overlay.style.background =
+            "radial-gradient(circle at 50% 48%, rgba(6,4,12,0.02) 40%, rgba(4,2,8,0.68) 80%, rgba(1,1,4,0.92) 100%)";
+    }
+    else {
+        overlay.style.background =
+            "radial-gradient(circle at 50% 48%, rgba(6,4,12,0) 48%, rgba(4,2,8,0.50) 85%, rgba(1,1,4,0.82) 100%)";
+    }
+}
+function setupUIEvents() {
+    const mainMenuUI = requireElement("mainMenuUI");
+    const playTransitionScreen = requireElement("playTransitionScreen");
+    const loadingBarFill = requireElement("loadingBarFill");
+    const exitModal = requireElement("exitModal");
+    const exitBrowserNotice = requireElement("exitBrowserNotice");
+    const settingsModal = requireElement("settingsModal");
+    document.querySelectorAll(".pixel-btn").forEach((btn) => {
+        btn.addEventListener("mouseenter", () => audioEngine.playHover());
+    });
+    // 1. BOTÃO PLAY
+    requireElement("btnPlay").addEventListener("click", () => {
+        audioEngine.playClick();
+        mainMenuUI.style.opacity = "0";
+        setTimeout(() => {
+            mainMenuUI.classList.add("hidden");
+            playTransitionScreen.classList.remove("hidden");
+            requestAnimationFrame(() => {
+                playTransitionScreen.style.opacity = "1";
+                setTimeout(() => {
+                    loadingBarFill.style.width = "100%";
+                }, 150);
+            });
+        }, 320);
+    });
+    requireElement("btnBackFromPlay").addEventListener("click", () => {
+        audioEngine.playClick();
+        playTransitionScreen.style.opacity = "0";
+        loadingBarFill.style.width = "0%";
+        setTimeout(() => {
+            playTransitionScreen.classList.add("hidden");
+            mainMenuUI.classList.remove("hidden");
+            requestAnimationFrame(() => {
+                mainMenuUI.style.opacity = "1";
+            });
+        }, 320);
+    });
+    // 2. BOTÃO EXIT
+    requireElement("btnExit").addEventListener("click", () => {
+        audioEngine.playClick();
+        exitBrowserNotice.classList.add("hidden");
+        exitModal.classList.remove("hidden");
+    });
+    requireElement("btnCancelExit").addEventListener("click", () => {
+        audioEngine.playClick();
+        exitModal.classList.add("hidden");
+    });
+    requireElement("btnConfirmExit").addEventListener("click", () => {
+        audioEngine.playClick();
+        try {
+            window.close();
+        }
+        catch (e) { }
+        exitBrowserNotice.classList.remove("hidden");
+    });
+    // 3. BOTÃO CONFIGURAÇÕES
+    requireElement("btnSettings").addEventListener("click", () => {
+        audioEngine.playClick();
+        settingsModal.classList.remove("hidden");
+    });
+    requireElement("btnCloseSettings").addEventListener("click", () => {
+        audioEngine.playClick();
+        settingsModal.classList.add("hidden");
+    });
+    requireElement("btnSaveSettings").addEventListener("click", () => {
+        audioEngine.playClick();
+        settingsModal.classList.add("hidden");
+    });
+    const darknessSlider = requireElement("darknessSlider");
+    const darknessLabel = requireElement("darknessLabel");
+    const darkNames = ["SOMBRIO", "DARK", "ULTRA DARK"];
+    darknessSlider.addEventListener("input", (event) => {
+        darknessLevel = parseInt(event.currentTarget.value, 10);
+        darknessLabel.textContent = darkNames[darknessLevel];
+        updateVignette();
+    });
+    const fxSlider = requireElement("fxIntensitySlider");
+    const fxLabel = requireElement("fxIntensityLabel");
+    const fxNames = ["BAIXO", "MÉDIO", "ALTO"];
+    fxSlider.addEventListener("input", (event) => {
+        fxLevel = parseInt(event.currentTarget.value, 10);
+        fxLabel.textContent = fxNames[fxLevel];
+    });
+    const ambientSlider = requireElement("ambientVolSlider");
+    const ambientLabel = requireElement("ambientVolLabel");
+    ambientSlider.addEventListener("input", (event) => {
+        const val = parseInt(event.currentTarget.value, 10);
+        ambientLabel.textContent = `${val}%`;
+        audioEngine.ambientVolume = val / 100;
+        audioEngine.updateVolumes();
+    });
+    const sfxSlider = requireElement("sfxVolSlider");
+    const sfxLabel = requireElement("sfxVolLabel");
+    sfxSlider.addEventListener("input", (event) => {
+        const val = parseInt(event.currentTarget.value, 10);
+        sfxLabel.textContent = `${val}%`;
+        audioEngine.sfxVolume = val / 100;
+    });
+    requireElement("btnResetSettings").addEventListener("click", () => {
+        audioEngine.playClick();
+        darknessLevel = 2;
+        fxLevel = 2;
+        darknessSlider.value = "2";
+        darknessLabel.textContent = darkNames[2];
+        fxSlider.value = "2";
+        fxLabel.textContent = fxNames[2];
+        ambientSlider.value = "60";
+        ambientLabel.textContent = "60%";
+        audioEngine.ambientVolume = 0.6;
+        audioEngine.updateVolumes();
+        sfxSlider.value = "75";
+        sfxLabel.textContent = "75%";
+        audioEngine.sfxVolume = 0.75;
+        updateVignette();
+    });
+    const btnQuickMute = requireElement("btnQuickMute");
+    const audioStatusIcon = requireElement("audioStatusIcon");
+    const audioStatusText = requireElement("audioStatusText");
+    btnQuickMute.addEventListener("click", () => {
+        if (!audioEngine.initialized)
+            audioEngine.init();
+        if (audioEngine.ctx && audioEngine.ctx.state === "suspended") {
+            audioEngine.ctx.resume();
+        }
+        audioEngine.muted = !audioEngine.muted;
+        audioEngine.updateVolumes();
+        audioStatusIcon.textContent = audioEngine.muted ? "🔇" : "🔊";
+        audioStatusText.textContent = audioEngine.muted ? "SOM: OFF" : "SOM: ON";
+        if (!audioEngine.muted)
+            audioEngine.playHover();
+    });
+}
+// =========================================================================
+// INICIALIZAÇÃO SÍNCRONA IMEDIATA
+// =========================================================================
+renderGameTitle();
+buildDragonCaveStaticLayer();
+initParticles();
+updateVignette();
+setupUIEvents();
+renderFrame(performance.now());
+
+    },
+    'ui/game-engine.js': function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const balanceamento_js_1 = require("../game/balanceamento.js");
+const jogo_js_1 = require("../game/jogo.js");
 const CLASSE_POR_ID = {
     guerreiro: 'Guerreiro',
     paladino: 'Paladino',
@@ -3363,9 +4233,9 @@ function sincronizarCatalogo() {
             return;
         personagem.stats = { hp: ficha.vida, atk: ficha.ataque, def: ficha.defesa, speed: ficha.velocidade };
         personagem.skills = ficha.habilidades.map((habilidade) => {
-            const anterior = personagem.skills.find((item) => item.name === habilidade.nome) || {};
+            const anterior = personagem.skills.find((item) => item.name === habilidade.nome);
             const dadosHabilidade = Object.values(balanceamento_js_1.HABILIDADES).find((item) => item.nome === habilidade.nome);
-            let valor = anterior.value || 'Conforme habilidade';
+            let valor = anterior?.value || 'Conforme habilidade';
             if (dadosHabilidade) {
                 valor = !dadosHabilidade.valor ? 'Efeito de estado' :
                     (/cura/i.test(dadosHabilidade.descricao) ? dadosHabilidade.valor + ' de cura' : dadosHabilidade.valor + ' de dano');
@@ -3375,21 +4245,20 @@ function sincronizarCatalogo() {
                 unlock: habilidade.nivelDeDesbloqueio <= 1 ? 'Inicial' : 'Nível ' + habilidade.nivelDeDesbloqueio,
                 cooldown: habilidade.recarga,
                 value: valor,
-                target: anterior.target || 'Conforme descrição',
+                target: anterior?.target || 'Conforme descrição',
                 effect: habilidade.descricao,
-                note: anterior.note || '',
+                note: anterior?.note || '',
             };
         });
     });
-    Object.keys(balanceamento_js_1.INIMIGOS).forEach((key) => {
-        const inimigo = balanceamento_js_1.INIMIGOS[key];
+    Object.entries(balanceamento_js_1.INIMIGOS).forEach(([key, inimigo]) => {
         const ficha = dados.enemies.find((item) => item.name === inimigo.nome || (key === 'chefeDaRaid' && item.id === 'eldrath'));
         if (ficha)
             ficha.stats = { ...ficha.stats, hp: inimigo.vida, atk: inimigo.ataque, def: inimigo.defesa, speed: inimigo.velocidade };
     });
 }
 function iniciarBatalha(config) {
-    const personagens = config.characters || [];
+    const personagens = config.characters;
     garantirConta(personagens);
     eventos.length = 0;
     const selecionados = personagens.map((personagem) => ({ idConta: ID_DA_CONTA, classe: classeDoPersonagem(personagem.id) }));
@@ -3410,6 +4279,18 @@ const runtime = {
     getState: () => jogo.estadoDaBatalha(),
     getActions: () => jogo.acoesDisponiveis(),
     getEvents: () => eventos.slice(),
+    validateRoster: (mode, characterIds) => {
+        if (!mode)
+            return { valid: false, message: 'Escolha um modo para continuar.' };
+        if (new Set(characterIds).size !== characterIds.length)
+            return { valid: false, message: 'Não é permitido repetir personagens.' };
+        try {
+            return jogo.validarComposicao(mode, characterIds.map(classeDoPersonagem));
+        }
+        catch (error) {
+            return { valid: false, message: error instanceof Error ? error.message : String(error) };
+        }
+    },
     execute: (nome, alvoId) => jogo.executarAcao(nome, alvoId || null),
     advanceAI: () => jogo.avancarTurnoIA(),
     start: iniciarBatalha,
@@ -3430,13 +4311,13 @@ window.addEventListener('eldrath:battle:requested', (event) => {
 });
 
     },
-    'combat-animations.js': function (module, exports, require) {
+    'ui/combat-animations.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 (function () {
     "use strict";
     const DATA = window.EldrathGameData;
-    const byId = Object.fromEntries(DATA.characters.map(function (hero) { return [hero.id, hero]; }));
+    const byId = new Map(DATA.characters.map(function (hero) { return [hero.id, hero]; }));
     function setFrame(node, hero, row, column) {
         const cols = hero.spriteCols || 6;
         const rows = hero.spriteRows || 8;
@@ -3457,8 +4338,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
         };
     }
     function getStage(source, target) {
-        return (source && source.closest(".flow-animation-scene, .flow-battle-board")) ||
+        const stage = (source && source.closest(".flow-animation-scene, .flow-battle-board")) ||
             (target && target.closest(".flow-animation-scene, .flow-battle-board"));
+        return stage instanceof HTMLElement ? stage : null;
     }
     function placeEffect(stage, target, className) {
         if (!stage || !target)
@@ -3504,7 +4386,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
         });
     }
     async function play(heroId, source, target) {
-        const hero = byId[heroId];
+        const hero = byId.get(heroId);
         if (!hero || !source)
             return false;
         const stage = getStage(source, target);
@@ -3517,17 +4399,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
             stopFrames();
             return true;
         }
-        if (hero.id === "curandeiro") {
+        const targetUnit = target && target.closest(".flow-battle-unit, .demo-unit");
+        const targetIsAlly = targetUnit instanceof HTMLElement && targetUnit.classList.contains("hero");
+        if (hero.id === "curandeiro" && targetIsAlly) {
             const stopFrames = animateFrames(source, hero, 2, Math.min(6, hero.spriteCols), 115);
             await new Promise(function (resolve) { window.setTimeout(resolve, reduced ? 180 : 420); });
             let ally = null;
             if (stage) {
-                const sourceUnit = source.closest(".flow-battle-unit, .demo-unit");
-                const sourceSide = sourceUnit && sourceUnit.classList.contains("hero") ? "hero" : "";
                 const allies = Array.from(stage.querySelectorAll(".flow-battle-unit.hero .hero-sprite, .demo-unit.hero .hero-sprite"));
-                const requestedUnit = target && target.closest(".flow-battle-unit, .demo-unit");
-                ally = requestedUnit && requestedUnit.classList.contains("hero") ? target :
-                    (allies.find(function (sprite) { return sprite !== source && sourceSide; }) || source);
+                ally = target && allies.includes(target) ? target : source;
             }
             placeEffect(stage, ally, "effect-heal");
             await new Promise(function (resolve) { window.setTimeout(resolve, reduced ? 120 : 380); });
@@ -3571,9 +4451,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
         await movement.finished.catch(function () { });
         return true;
     }
-    function createSprite(hero, className) {
+    function createSprite(hero, className = "hero-sprite") {
         const sprite = document.createElement("div");
-        sprite.className = (className || "hero-sprite") + (hero.spriteCols === 12 ? " cols-12" : "");
+        sprite.className = className + (hero.spriteCols === 12 ? " cols-12" : "");
         setFrame(sprite, hero, 0, 0);
         return sprite;
     }
@@ -3581,13 +4461,16 @@ Object.defineProperty(exports, "__esModule", { value: true });
 }());
 
     },
-    'navigation.js': function (module, exports, require) {
+    'ui/navigation.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 (function () {
     "use strict";
     const DATA = window.EldrathGameData;
-    const sceneFrame = document.getElementById("sceneFrame");
+    const sceneFrameNode = document.getElementById("sceneFrame");
+    if (!(sceneFrameNode instanceof HTMLElement))
+        throw new Error("A área principal do jogo não foi encontrada.");
+    const sceneFrame = sceneFrameNode;
     const flow = document.createElement("section");
     flow.id = "eldrathFlow";
     flow.className = "eldrath-flow";
@@ -3602,7 +4485,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
         message: "",
         battleState: null,
         battleBusy: false,
-        battleError: ""
+        battleError: "",
+        battleCommand: "attack"
     };
     function esc(value) {
         return String(value == null ? "" : value)
@@ -3613,11 +4497,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
             .replace(/'/g, "&#39;");
     }
     function asset(path) { return encodeURI(path); }
-    function heroById(id) { return DATA.characters.find(function (hero) { return hero.id === id; }); }
-    function enemyById(id) { return DATA.enemies.find(function (enemy) { return enemy.id === id; }); }
-    function currentMode() { return DATA.modes[state.modeId]; }
-    function currentMap() { return DATA.maps[state.mapId]; }
-    function selectedHeroes() { return state.selectedHeroIds.map(heroById).filter(Boolean); }
+    function isCharacterId(value) { return value !== null && DATA.characters.some(function (hero) { return hero.id === value; }); }
+    function isEnemyId(value) { return value !== null && DATA.enemies.some(function (enemy) { return enemy.id === value; }); }
+    function isMapId(value) { return value !== null && Object.prototype.hasOwnProperty.call(DATA.maps, value); }
+    function isModeId(value) { return value !== null && Object.prototype.hasOwnProperty.call(DATA.modes, value); }
+    function heroById(id) { return id ? DATA.characters.find(function (hero) { return hero.id === id; }) : undefined; }
+    function enemyById(id) { return id ? DATA.enemies.find(function (enemy) { return enemy.id === id; }) : undefined; }
+    function currentMode() { return state.modeId ? DATA.modes[state.modeId] : null; }
+    function currentMap() { return state.mapId ? DATA.maps[state.mapId] : null; }
+    function selectedHeroes() { return state.selectedHeroIds.flatMap(function (id) { const hero = heroById(id); return hero ? [hero] : []; }); }
     function header(title, step) {
         return "<header class='flow-topbar'>" +
             "<button type='button' class='flow-back' data-action='back' aria-label='Voltar à etapa anterior'>VOLTAR</button>" +
@@ -3625,14 +4513,15 @@ Object.defineProperty(exports, "__esModule", { value: true });
             "<h1>" + esc(title) + "</h1>" +
             "</header>";
     }
-    function heroSprite(hero, extraClass) {
+    function heroSprite(hero, extraClass = "") {
         return "<div class='hero-sprite" + (hero.spriteCols === 12 ? " cols-12" : "") + " " + (extraClass || "") + "' data-hero-sprite='" + esc(hero.id) + "' aria-label='" + esc(hero.name) + "'></div>";
     }
-    function enemySprite(enemy, extraClass) {
+    function enemySprite(enemy, extraClass = "") {
         return "<div class='enemy-sprite" + (enemy.spriteCols === 12 ? " cols-12" : "") + (enemy.spriteRows === 16 ? " rows-16" : "") + " " + (extraClass || "") + "' data-enemy-sprite='" + esc(enemy.id) + "' aria-label='" + esc(enemy.name) + "'></div>";
     }
-    function image(src, alt, className) {
-        return "<img class='" + esc(className || "") + "' src='" + esc(asset(src)) + "' alt='" + esc(alt) + "' loading='lazy'>";
+    function image(src, alt, className = "") {
+        const loading = className.split(/\s+/).includes("board-bg") ? "eager" : "lazy";
+        return "<img class='" + esc(className || "") + "' src='" + esc(asset(src)) + "' alt='" + esc(alt) + "' loading='" + loading + "'>";
     }
     function skillList(hero) {
         return "<div class='flow-skill-list'>" + hero.skills.map(function (skill) {
@@ -3644,11 +4533,18 @@ Object.defineProperty(exports, "__esModule", { value: true });
                 "</article>";
         }).join("") + "</div>";
     }
+    function rosterValidation() {
+        if (!state.modeId)
+            return { valid: false, message: "Escolha um modo para continuar." };
+        const runtime = window.EldrathGameRuntime;
+        return runtime ? runtime.validateRoster(state.modeId, state.selectedHeroIds) :
+            { valid: false, message: "O sistema de regras ainda não foi carregado." };
+    }
     function isTeamValid() {
-        return DATA.validateRoster(state.modeId, state.selectedHeroIds).valid;
+        return rosterValidation().valid;
     }
     function teamMessage() {
-        return DATA.validateRoster(state.modeId, state.selectedHeroIds).message;
+        return rosterValidation().message;
     }
     function partySlots() {
         const mode = currentMode();
@@ -3687,19 +4583,19 @@ Object.defineProperty(exports, "__esModule", { value: true });
     }
     function renderMaps() {
         const mode = currentMode();
+        if (!mode)
+            return header("SELEÇÃO DO MAPA", "Escolha um modo primeiro.");
         let cards = "";
         if (mode.id === "masmorra") {
             cards = DATA.dungeons.map(function (entry) {
                 const map = DATA.maps[entry.mapId];
-                if (!map)
-                    return "";
                 if (!entry.available || !map.available) {
                     return "<article class='flow-card flow-map-card is-disabled'><div class='flow-empty'><div class='flow-section-title'>" + esc(entry.title) + "</div><div>EM BREVE</div><p>" + esc(map.description) + "</p><p>Adicione o mapa, seus estágios e um registro em DATA.dungeons para expandir esta lista.</p></div></article>";
                 }
-                const stages = entry.stageIds.map(function (stageId) {
+                const stages = entry.stageIds.flatMap(function (stageId) {
                     const stage = DATA.stages.find(function (item) { return item.id === stageId; });
-                    return stage ? "Estágio " + stage.id + " · " + stage.title : "";
-                }).filter(Boolean).join(" · ");
+                    return stage ? ["Estágio " + stage.id + " · " + stage.title] : [];
+                }).join(" · ");
                 return "<article class='flow-card flow-map-card " + (state.mapId === map.id ? "is-selected" : "") + "'>" +
                     image(map.image, map.name, "") + "<div class='map-info'><h3>" + esc(entry.title.toUpperCase()) + "</h3>" +
                     "<p>" + esc(map.description) + "</p><p class='flow-inline-rule'>" + esc(stages) + "</p>" +
@@ -3710,7 +4606,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
             const map = DATA.maps[mode.mapId];
             cards = "<article class='flow-card flow-map-card is-selected'>" + image(map.image, map.name, "") +
                 "<div class='map-info'><h3>" + esc(map.name.toUpperCase()) + "</h3><p>" + esc(map.description) + "</p>" +
-                (mode.id === "raid" ? "<p class='flow-inline-rule'><b>Eldrath, o Devorador:</b> " + esc(enemyById("eldrath").lore) + "</p>" : "") +
+                (mode.id === "raid" ? "<p class='flow-inline-rule'><b>Eldrath, o Devorador:</b> " + esc(requireEnemy("eldrath").lore) + "</p>" : "") +
                 "<button type='button' class='flow-small-btn' data-action='select-map' data-id='" + esc(map.id) + "'>" + (state.mapId === map.id ? "SELECIONADO" : "SELECIONAR MAPA") + "</button></div></article>";
         }
         const selected = state.mapId ? DATA.maps[state.mapId] : null;
@@ -3733,6 +4629,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
     }
     function renderCharacters() {
         const mode = currentMode();
+        if (!mode)
+            return header("SELEÇÃO DE PERSONAGENS", "Escolha um modo primeiro.");
         const selected = new Set(state.selectedHeroIds);
         const roster = DATA.characters.map(function (hero) {
             const flags = (state.focusedHeroId === hero.id ? " is-focused" : "") + (selected.has(hero.id) ? " is-selected" : "");
@@ -3749,6 +4647,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
             "<div class='flow-action-row'><span class='flow-hint'>" + esc(teamMessage()) + "</span>" +
             "<button type='button' class='flow-btn gold' data-action='continue-characters' " + (valid ? "" : "disabled") + ">PREPARAR BATALHA</button></div></div></div>";
     }
+    function requireEnemy(id) {
+        const enemy = enemyById(id);
+        if (!enemy)
+            throw new Error("O inimigo " + id + " não está cadastrado.");
+        return enemy;
+    }
     function enemyCard(enemy) {
         return "<article class='flow-enemy-card'>" + enemySprite(enemy, "") + "<div><h4>" + esc(enemy.name) + "</h4>" +
             "<p>" + esc(enemy.lore) + "</p><p><b>Habilidade:</b> " + esc(enemy.ability) + "</p><p><b>Comportamento:</b> " + esc(enemy.behavior) + "</p>" +
@@ -3761,18 +4665,20 @@ Object.defineProperty(exports, "__esModule", { value: true });
     }
     function currentDungeonStages() {
         const entry = DATA.dungeons.find(function (item) { return item.mapId === state.mapId && item.available; });
-        return entry ? entry.stageIds.map(function (stageId) { return DATA.stages.find(function (stage) { return stage.id === stageId; }); }).filter(Boolean) : [];
+        return entry ? entry.stageIds.flatMap(function (stageId) { const stage = DATA.stages.find(function (item) { return item.id === stageId; }); return stage ? [stage] : []; }) : [];
     }
     function stageCards() {
         return currentDungeonStages().map(function (stage) {
-            const list = stage.enemyIds.map(function (id) { return enemyCard(enemyById(id)); }).join("");
+            const list = stage.enemyIds.map(function (id) { return enemyCard(requireEnemy(id)); }).join("");
             return "<article class='flow-stage-card'><h3>ESTÁGIO " + esc(stage.id) + " · " + esc(stage.title.toUpperCase()) + "</h3><div class='flow-stage-enemies'>" + list + "</div></article>";
         }).join("");
     }
     function animationPreview() {
         const first = selectedHeroes()[0];
+        if (!first)
+            return "";
         const second = selectedHeroes()[1] || first;
-        const target = state.modeId === "duelo" ? null : (state.modeId === "raid" ? enemyById("eldrath") : enemyById("guardiao"));
+        const target = state.modeId === "duelo" ? null : (state.modeId === "raid" ? requireEnemy("eldrath") : requireEnemy("guardiao"));
         const duelTarget = selectedHeroes()[1] || selectedHeroes()[0];
         const targetMarkup = target ? enemySprite(target, "demo-target") : heroSprite(duelTarget, "demo-target");
         return "<section class='flow-animation-box'><h3 class='flow-section-title'>TESTAR ANIMAÇÕES</h3><p class='flow-hint'>A animação usa os sprites originais. Combatentes de curta distância avançam, atacam e retornam; o Mago lança a Bola de Fogo em linha reta.</p>" +
@@ -3786,6 +4692,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
     function renderPreparation() {
         const mode = currentMode();
         const map = currentMap();
+        if (!mode || !map)
+            return header("PREPARAÇÃO DA BATALHA", "Escolha um modo e um mapa primeiro.");
         let content = "";
         if (mode.id === "duelo") {
             content = "<section class='flow-panel'><h2 class='flow-section-title'>CONFRONTO</h2>" + miniParty() +
@@ -3793,7 +4701,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
                 "<div class='flow-risk'>" + esc(mode.hazard) + "</div></section>";
         }
         else if (mode.id === "raid") {
-            const boss = enemyById("eldrath");
+            const boss = requireEnemy("eldrath");
             content = "<section class='flow-panel'><h2 class='flow-section-title'>E L D R A T H — O DEVORADOR</h2><p class='flow-detail-copy'>" + esc(boss.lore) + "</p>" + enemyCard(boss) +
                 "<div class='flow-risk'><b>PERIGOS CONHECIDOS</b><br>• " + esc(boss.ability) + "<br>• Marca da Cinza: contagem de 2 turnos antes de explodir.<br>• Crias surgem durante o combate e atacam os heróis mais vulneráveis.<br>• Sopro Flamejante: dano em área ligado a fogo e Queimadura.</div>" +
                 "<h3 class='flow-section-title' style='margin-top:16px'>EQUIPE</h3>" + miniParty() +
@@ -3824,31 +4732,45 @@ Object.defineProperty(exports, "__esModule", { value: true });
         });
         return enemy ? enemySprite(enemy, "") : "<div class='flow-unknown-sprite' aria-hidden='true'>?</div>";
     }
+    function formationPoint(teamIndex, index, total, boss) {
+        if (state.modeId === "duelo")
+            return teamIndex === 0 ? [22, 29] : [68, 29];
+        if (teamIndex === 0) {
+            const raidHeroes = [[32, 54], [32, 43], [32, 32], [32, 23]];
+            const pair = [[29, 43], [38, 26]];
+            const solo = [[32, 34]];
+            return (total >= 4 ? raidHeroes : total === 2 ? pair : solo)[Math.min(index, total >= 4 ? 3 : total === 2 ? 1 : 0)];
+        }
+        if (boss)
+            return [65, 37];
+        if (total >= 4) {
+            const enemies = [[54, 48], [60, 36], [66, 24], [72, 12]];
+            return enemies[Math.min(index, enemies.length - 1)];
+        }
+        if (total === 2) {
+            const pair = [[55, 42], [62, 27]];
+            return pair[Math.min(index, pair.length - 1)];
+        }
+        return [68, 32];
+    }
     function battleUnitMarkup(unit, teamIndex, index, total) {
         const teamClass = teamIndex === 0 ? "hero" : "enemy";
-        const formation = teamIndex === 0
-            ? (total >= 4 ? [[13, 8], [24, 17], [35, 26], [46, 35]] : (total === 2 ? [[24, 10], [38, 23]] : [[30, 15]]))
-            : (total === 1 ? [[72, 23]] : (total === 2 ? [[61, 15], [77, 28]] : [[57, 11], [68, 18], [79, 25], [88, 32]]));
-        const mobileFormation = teamIndex === 0
-            ? (total >= 4 ? [[3, 8], [16, 17], [29, 26], [42, 35]] : (total === 2 ? [[17, 10], [37, 23]] : [[27, 15]]))
-            : (total === 1 ? [[69, 23]] : (total === 2 ? [[56, 15], [77, 28]] : [[51, 11], [64, 18], [77, 25], [88, 32]]));
-        const [left, depth] = formation[Math.min(index, formation.length - 1)];
-        const [mobileLeft] = mobileFormation[Math.min(index, mobileFormation.length - 1)];
         const normalizedType = normalizeName(unit.tipo);
         const isBoss = normalizedType.includes("guardiao") || normalizedType.includes("chefe da raid");
         const isRival = state.modeId === "duelo" && teamIndex === 1;
-        const scale = isBoss ? 1.12 : (0.82 + depth * 0.005);
+        const [left, bottom] = formationPoint(teamIndex, index, total, isBoss);
+        const scale = isBoss ? 1.04 : 0.9 + (100 - bottom) * 0.001;
         const hp = Math.max(0, Math.min(100, unit.vidaMaxima ? unit.vida / unit.vidaMaxima * 100 : 0));
-        const effects = unit.efeitos.map(function (effect) {
-            return esc(effect.nome) + (effect.cargas > 1 ? " ×" + effect.cargas : "") + " (" + effect.turnosRestantes + ")";
-        }).join(" · ");
         const classes = "flow-battle-unit " + teamClass + (isRival ? " rival" : "") + (isBoss ? " boss" : "") +
             (unit.ehDaVez ? " is-active" : "") + (!unit.estaVivo ? " is-defeated" : "");
-        return "<div class='" + classes + "' style='--unit-left:" + left + "%;--unit-left-mobile:" + mobileLeft +
-            "%;--unit-bottom:" + depth + "%;--unit-scale:" + scale + ";--unit-z:" + (4 + Math.round(depth / 10)) + ";--unit-hp:" + hp +
-            "%;' data-battle-unit='" + esc(unit.id) + "'>" +
-            battleUnitSprite(unit) + "<span class='unit-name'>" + esc(unit.nome) + " · " + unit.vida + "/" + unit.vidaMaxima + " PV</span>" +
-            "<span class='unit-hp'><i></i></span>" + (effects ? "<span class='unit-effects'>" + effects + "</span>" : "") + "</div>";
+        const zIndex = 5 + Math.round((100 - bottom) / 10);
+        const sprite = battleUnitSprite(unit);
+        return "<div class='" + classes + "' style='--unit-left:" + left + "%;--unit-bottom:" + bottom +
+            "%;--unit-scale:" + scale + ";--unit-z:" + zIndex + ";--unit-hp:" + hp +
+            "%;' data-battle-unit='" + esc(unit.id) + "' data-side='" + teamClass + "'>" +
+            "<div class='unit-hud'><span class='unit-name'>" + esc(unit.nome) + "</span>" +
+            "<span class='unit-health-bar' role='progressbar' aria-label='Vida de " + esc(unit.nome) + "' aria-valuemin='0' aria-valuemax='" + unit.vidaMaxima + "' aria-valuenow='" + unit.vida + "'><i></i></span></div>" +
+            "<div class='unit-sprite'>" + sprite + "</div></div>";
     }
     function battleActionMarkup(action) {
         const needsTarget = action.tipoAlvo === "inimigo" || action.tipoAlvo === "aliado";
@@ -3856,48 +4778,86 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const targetSelect = needsTarget ? "<label class='flow-target-label'>Alvo<select data-target-for='" + esc(action.nome) + "'>" +
             choices.map(function (target) { return "<option value='" + esc(target.id) + "'>" + esc(target.nome) + "</option>"; }).join("") +
             "</select></label>" : "";
-        const disabled = !action.disponivel || !state.battleState.aguardandoJogador || state.battleBusy || (needsTarget && choices.length === 0);
+        const disabled = !action.disponivel || !state.battleState || !state.battleState.aguardandoJogador || state.battleBusy || (needsTarget && choices.length === 0);
         const reason = action.motivo || (choices.length === 0 && needsTarget ? "Nenhum alvo válido." : action.recargaRestante ? "Recarga: " + action.recargaRestante + " turno(s)." : "");
+        const metadata = normalizeName(action.nome) === "ataque basico" ? "" : "<span class='flow-action-meta'>Custo de mana pendente" + (action.recargaRestante ? " · Recarga " + action.recargaRestante + " t" : "") + "</span>";
         return "<article class='flow-action-card'><div><h4>" + esc(action.nome) + "</h4><p>" + esc(action.descricao) + "</p>" +
-            (reason ? "<span class='flow-action-reason'>" + esc(reason) + "</span>" : "") + "</div>" + targetSelect +
+            metadata + (reason ? "<span class='flow-action-reason'>" + esc(reason) + "</span>" : "") + "</div>" + targetSelect +
             "<button type='button' class='flow-small-btn' data-action='execute-battle-action' data-skill='" + esc(action.nome) + "' " + (disabled ? "disabled" : "") + ">USAR</button></article>";
+    }
+    function battleCommandButton(command, label, disabled) {
+        return "<button type='button' class='flow-command-button " + (state.battleCommand === command ? "is-selected" : "") + "' data-action='battle-command' data-id='" + command + "' aria-pressed='" + (state.battleCommand === command) + "' " + (disabled ? "disabled" : "") + ">" + label + "</button>";
+    }
+    function partyCardMarkup(unit) {
+        const hp = Math.max(0, Math.min(100, unit.vidaMaxima ? unit.vida / unit.vidaMaxima * 100 : 0));
+        const effects = unit.efeitos.length ? unit.efeitos.map(function (effect) {
+            return "<span class='flow-status-chip' title='" + esc(effect.turnosRestantes + " turno(s) restantes") + "'>" + esc(effect.nome) + (effect.cargas > 1 ? " ×" + effect.cargas : "") + "</span>";
+        }).join("") : "<span class='flow-status-empty'>SEM STATUS</span>";
+        const classes = "flow-party-member" + (unit.ehDaVez ? " is-active" : "") + (!unit.estaVivo ? " is-defeated" : "");
+        return "<article class='" + classes + "'><div class='flow-party-portrait'>" + battleUnitSprite(unit) + "</div>" +
+            "<div class='flow-party-details'><div class='flow-party-name'><strong>" + esc(unit.nome) + "</strong><span>NV " + (unit.nivel === null ? "—" : unit.nivel) + "</span></div>" +
+            "<span class='flow-party-health-text'>PV " + unit.vida + "/" + unit.vidaMaxima + "</span>" +
+            "<span class='flow-party-health-bar' role='progressbar' aria-label='Vida de " + esc(unit.nome) + "' aria-valuemin='0' aria-valuemax='" + unit.vidaMaxima + "' aria-valuenow='" + unit.vida + "'><i style='width:" + hp + "%'></i></span>" +
+            "<div class='flow-party-statuses'>" + effects + "</div><span class='flow-party-mana'>MP — · pendente</span></div></article>";
     }
     function renderBattle() {
         const mode = currentMode();
         const map = currentMap();
+        if (!mode || !map)
+            return header("BATALHA", "Selecione um modo e um mapa para iniciar.");
         const engineState = state.battleState;
         const stageText = engineState && engineState.estagio ? " · ESTÁGIO " + engineState.estagio.atual + "/" + engineState.estagio.total : "";
+        const activeUnit = engineState ? engineState.equipes.flatMap(function (team) { return team.membros; }).find(function (unit) { return unit.ehDaVez; }) : null;
         const statusText = state.battleError ? "ERRO: " + state.battleError : (!engineState ? "Iniciando o motor de combate…" :
             (engineState.resultado ? engineState.resultado.motivo : (state.battleBusy ? "Resolvendo a ação…" :
-                (!engineState.aguardandoJogador ? "A máquina está executando seus turnos…" : "Sua vez: escolha uma ação."))));
+                (!engineState.aguardandoJogador ? "A máquina está executando seus turnos…" : "Sua vez: " + (activeUnit ? activeUnit.nome : "escolha uma ação.")))));
         const unitMarkup = engineState ? engineState.equipes.map(function (team, teamIndex) {
             return team.membros.map(function (unit, index) { return battleUnitMarkup(unit, teamIndex, index, team.membros.length); }).join("");
         }).join("") : "";
-        const warnings = engineState && engineState.avisos.length ? "<div class='flow-battle-warnings'>" + engineState.avisos.map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "";
         const actions = engineState && engineState.aguardandoJogador && window.EldrathGameRuntime ? window.EldrathGameRuntime.getActions() : [];
+        const visibleActions = actions.filter(function (action) {
+            return state.battleCommand === "attack" ? normalizeName(action.nome) === "ataque basico" : normalizeName(action.nome) !== "ataque basico";
+        });
         const actionPanel = engineState && engineState.resultado ? "<div class='flow-result'><h3>" + esc(engineState.resultado.vencedor || "Empate") + "</h3><p>" + esc(engineState.resultado.motivo) + "</p></div>" :
-            (actions.length ? "<div class='flow-action-list'>" + actions.map(battleActionMarkup).join("") + "</div>" : "<p class='flow-detail-copy'>" + esc(statusText) + "</p>");
-        const recentEvents = window.EldrathGameRuntime ? window.EldrathGameRuntime.getEvents().slice(-9).reverse() : [];
+            (visibleActions.length ? "<div class='flow-action-list'>" + visibleActions.map(battleActionMarkup).join("") + "</div>" :
+                "<p class='flow-detail-copy'>" + esc(actions.length ? "Esta classe não possui outras ações liberadas." : statusText) + "</p>");
+        const recentEvents = window.EldrathGameRuntime ? window.EldrathGameRuntime.getEvents().slice(-8).reverse() : [];
         const eventLog = recentEvents.length ? "<ol class='flow-combat-log'>" + recentEvents.map(function (item) {
             return "<li class='event-" + esc(item.tipo) + "'><span>R" + item.rodada + "</span> " + esc(item.mensagem) + "</li>";
         }).join("") + "</ol>" : "<p class='flow-hint'>O registro do combate aparecerá aqui.</p>";
-        return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText) +
-            "<div class='flow-body'><div class='flow-wrap'><h2 class='flow-page-title'>" + esc(map.name.toUpperCase()) + " · RODADA " + (engineState ? engineState.rodada : "—") + "</h2>" +
-            "<div class='flow-battle-board is-isometric' id='battle-board' data-map='" + esc(map.id) + "'>" + image(map.image, map.name, "board-bg") + unitMarkup +
-            "<div class='flow-battle-notice " + (engineState && engineState.resultado ? "result-notice" : "") + "'>" + esc(statusText) + "</div>" +
-            (engineState && engineState.avisos.length ? "<div class='flow-battle-warnings on-board'>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "") +
-            "</div><div class='flow-combat-layout'><section class='flow-panel'><h2 class='flow-section-title'>AÇÕES</h2>" + actionPanel +
-            "</section><section class='flow-panel'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2>" + eventLog + "</section></div>" +
-            warnings + "<div class='flow-action-row'><button type='button' class='flow-btn secondary' data-action='back-preparation'>VOLTAR À PREPARAÇÃO</button><button type='button' class='flow-btn' data-action='back-menu'>VOLTAR AO MENU</button></div></div></div>";
+        const party = engineState ? (mode.id === "duelo" ? engineState.equipes.flatMap(function (team) { return team.membros; }) : engineState.equipes[0].membros) : [];
+        const partyMarkup = party.map(partyCardMarkup).join("");
+        const partyColumns = Math.max(1, party.length);
+        const errorNotice = state.battleError ? "<div class='flow-battle-notice error-notice'>" + esc(state.battleError) + "</div>" : "";
+        return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—")) +
+            "<main class='flow-body flow-body-battle'><div class='flow-wrap flow-wrap-battle'>" +
+            "<div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + "'>" + image(map.image, map.name, "board-bg") + unitMarkup +
+            "<div class='flow-battle-top-info'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
+            "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span><button type='button' class='flow-small-btn secondary' data-action='back-menu'>MENU</button></div>" +
+            errorNotice + (engineState && engineState.avisos.length ? "<div class='flow-battle-warnings on-board'>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "") +
+            "<section class='flow-battle-hud' aria-label='Painel de combate'><div class='flow-hud-main'>" +
+            "<nav class='flow-command-menu' aria-label='Comandos de combate'><span class='flow-command-caption'>COMANDOS</span>" +
+            battleCommandButton("attack", "ATAQUE", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) +
+            battleCommandButton("actions", "AÇÕES", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) + "</nav>" +
+            "<section class='flow-hud-skills'><h2 class='flow-section-title'>" + (state.battleCommand === "attack" ? "ATAQUE" : "AÇÕES E HABILIDADES") + "</h2>" + actionPanel + "</section>" +
+            "<section class='flow-hud-log'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2><div class='flow-log-scroll'>" + eventLog + "</div></section></div>" +
+            "<div class='flow-party-strip' style='--party-columns:" + partyColumns + "' aria-label='Personagens participantes'>" + partyMarkup + "</div></section>" +
+            "</div></div></main>";
     }
     function hydrateSprites(root) {
         root.querySelectorAll("[data-hero-sprite]").forEach(function (node) {
-            const hero = heroById(node.getAttribute("data-hero-sprite"));
+            const heroId = node.getAttribute("data-hero-sprite");
+            if (!isCharacterId(heroId))
+                return;
+            const hero = heroById(heroId);
             if (hero)
                 window.EldrathCombatAnimations.setFrame(node, hero, 0, 0);
         });
         root.querySelectorAll("[data-enemy-sprite]").forEach(function (node) {
-            const enemy = enemyById(node.getAttribute("data-enemy-sprite"));
+            const enemyId = node.getAttribute("data-enemy-sprite");
+            if (!isEnemyId(enemyId))
+                return;
+            const enemy = enemyById(enemyId);
             if (!enemy)
                 return;
             node.style.backgroundImage = "url('" + asset(enemy.sprite) + "')";
@@ -3961,15 +4921,11 @@ Object.defineProperty(exports, "__esModule", { value: true });
     }
     function buildBattleConfig() {
         const mode = currentMode();
-        const map = currentMap();
+        if (!mode || !currentMap())
+            throw new Error("Selecione um modo e um mapa para iniciar.");
         return {
             mode: mode.id,
-            modeName: mode.name,
-            map: { id: map.id, name: map.name, image: map.image },
-            characters: selectedHeroes().map(function (hero) { return JSON.parse(JSON.stringify(hero)); }),
-            enemies: mode.id === "duelo" ? [] : (mode.id === "raid" ? [enemyById("eldrath")] : currentDungeonStages()[0].enemyIds.map(enemyById)),
-            stages: mode.id === "masmorra" ? currentDungeonStages().map(function (stage) { return { id: stage.id, title: stage.title, enemyIds: stage.enemyIds.slice() }; }) : [],
-            rules: { maxRounds: 30, xp: mode.id === "duelo" ? 0 : (mode.id === "raid" ? 5 : null), xpByStage: mode.id === "masmorra" ? { "1-1": 1, "1-2": 2, "1-3": 2 } : {} }
+            characters: selectedHeroes(),
         };
     }
     function beginBattle() {
@@ -3979,19 +4935,20 @@ Object.defineProperty(exports, "__esModule", { value: true });
         state.battleState = null;
         state.battleBusy = false;
         state.battleError = "";
+        state.battleCommand = "attack";
         render();
         const config = buildBattleConfig();
         window.dispatchEvent(new CustomEvent("eldrath:battle:requested", { detail: config }));
     }
-    function runAnimation(heroId, preview, actorId, targetId) {
+    async function runAnimation(heroId, preview, actorId, targetId) {
         const hero = heroById(heroId);
         if (!hero)
-            return;
+            return false;
         const root = preview ? document.getElementById("animation-preview") : document.getElementById("battle-board");
-        if (!root)
-            return;
-        let source;
-        let target;
+        if (!(root instanceof HTMLElement))
+            return false;
+        let source = null;
+        let target = null;
         if (preview) {
             source = root.querySelector("[data-demo-unit='" + hero.id + "'] [data-hero-sprite]");
             target = root.querySelector(".demo-unit.enemy .demo-target") || root.querySelector(".demo-unit.enemy [data-hero-sprite]");
@@ -4000,18 +4957,19 @@ Object.defineProperty(exports, "__esModule", { value: true });
             const units = Array.from(root.querySelectorAll("[data-battle-unit]"));
             const sourceUnit = units.find(function (node) { return node.getAttribute("data-battle-unit") === actorId; });
             const targetUnit = units.find(function (node) { return node.getAttribute("data-battle-unit") === targetId; });
-            source = sourceUnit && sourceUnit.querySelector(".hero-sprite");
-            target = targetUnit && targetUnit.querySelector(".hero-sprite, .enemy-sprite");
+            source = sourceUnit ? sourceUnit.querySelector(".hero-sprite") : null;
+            target = targetUnit ? targetUnit.querySelector(".hero-sprite, .enemy-sprite") : null;
         }
-        if (source && target)
+        if (source)
             return window.EldrathCombatAnimations.play(hero.id, source, target);
-        return Promise.resolve(false);
+        return false;
     }
     function currentActor() {
-        if (!state.battleState || !state.battleState.idDaVez)
+        const battleState = state.battleState;
+        if (!battleState || !battleState.idDaVez)
             return null;
-        for (let teamIndex = 0; teamIndex < state.battleState.equipes.length; teamIndex += 1) {
-            const unit = state.battleState.equipes[teamIndex].membros.find(function (item) { return item.id === state.battleState.idDaVez; });
+        for (let teamIndex = 0; teamIndex < battleState.equipes.length; teamIndex += 1) {
+            const unit = battleState.equipes[teamIndex].membros.find(function (item) { return item.id === battleState.idDaVez; });
             if (unit)
                 return { unit: unit, teamIndex: teamIndex };
         }
@@ -4021,12 +4979,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
         if (!actor || !state.battleState)
             return null;
         const otherTeam = state.battleState.equipes[actor.teamIndex === 0 ? 1 : 0];
-        return otherTeam && otherTeam.membros.find(function (unit) { return unit.estaVivo; });
+        return otherTeam?.membros.find(function (unit) { return unit.estaVivo; }) || null;
     }
     async function animateBattleActor(actorId, targetId) {
-        if (!state.battleState)
+        const battleState = state.battleState;
+        if (!battleState || !actorId)
             return;
-        const units = state.battleState.equipes.flatMap(function (team) { return team.membros; });
+        const units = battleState.equipes.flatMap(function (team) { return team.membros; });
         const actor = units.find(function (unit) { return unit.id === actorId; });
         if (!actor)
             return;
@@ -4039,7 +4998,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
             return;
         }
         const board = document.getElementById("battle-board");
-        if (!board || !window.EldrathCombatAnimations.playEnemy)
+        if (!(board instanceof HTMLElement))
             return;
         const nodes = Array.from(board.querySelectorAll("[data-battle-unit]"));
         const sourceUnit = nodes.find(function (node) { return node.getAttribute("data-battle-unit") === actor.id; });
@@ -4068,13 +5027,13 @@ Object.defineProperty(exports, "__esModule", { value: true });
             }
         }
         catch (error) {
-            state.battleError = error.message || String(error);
+            state.battleError = error instanceof Error ? error.message : String(error);
         }
         state.battleBusy = false;
         render();
     }
     async function executeBattleAction(skillName) {
-        if (state.battleBusy || !window.EldrathGameRuntime || !state.battleState)
+        if (!skillName || state.battleBusy || !window.EldrathGameRuntime || !state.battleState)
             return;
         const runtime = window.EldrathGameRuntime;
         const actor = currentActor();
@@ -4089,16 +5048,16 @@ Object.defineProperty(exports, "__esModule", { value: true });
         render();
         try {
             const chosenTarget = (action.alvosValidos || []).find(function (target) { return target.id === targetId; });
-            await animateBattleActor(actor.unit.id, chosenTarget ? chosenTarget.id : (defaultOpponent(actor) || {}).id);
+            await animateBattleActor(actor.unit.id, chosenTarget ? chosenTarget.id : (defaultOpponent(actor)?.id || null));
             state.battleState = runtime.execute(skillName, targetId);
             render();
-            if (!state.battleState.aguardandoJogador && !state.battleState.resultado) {
+            if (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
                 await advanceMachineTurns();
                 return;
             }
         }
         catch (error) {
-            state.battleError = error.message || String(error);
+            state.battleError = error instanceof Error ? error.message : String(error);
         }
         state.battleBusy = false;
         render();
@@ -4107,11 +5066,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
         const heroes = selectedHeroes();
         for (let i = 0; i < heroes.length; i += 1) {
             const root = document.getElementById("battle-board");
-            const unit = root && Array.from(root.querySelectorAll("[data-battle-unit]"))
+            const unit = root instanceof HTMLElement && Array.from(root.querySelectorAll("[data-battle-unit]"))
                 .find(function (node) { return node.querySelector("[data-hero-sprite='" + heroes[i].id + "']"); });
-            const opponent = root && root.querySelector(".flow-battle-unit.enemy .hero-sprite, .flow-battle-unit.enemy .enemy-sprite");
-            if (unit && opponent)
-                await runAnimation(heroes[i].id, false, unit.getAttribute("data-battle-unit"), opponent.closest("[data-battle-unit]").getAttribute("data-battle-unit"));
+            const opponent = root instanceof HTMLElement ? root.querySelector(".flow-battle-unit.enemy .hero-sprite, .flow-battle-unit.enemy .enemy-sprite") : null;
+            const opponentUnit = opponent?.closest("[data-battle-unit]");
+            if (unit && opponentUnit)
+                await runAnimation(heroes[i].id, false, unit.getAttribute("data-battle-unit") || undefined, opponentUnit.getAttribute("data-battle-unit") || undefined);
         }
     }
     flow.addEventListener("click", function (event) {
@@ -4134,7 +5094,12 @@ Object.defineProperty(exports, "__esModule", { value: true });
             render();
             return;
         }
-        if (action === "select-mode") {
+        if (action === "battle-command" && (id === "attack" || id === "actions")) {
+            state.battleCommand = id;
+            render();
+            return;
+        }
+        if (action === "select-mode" && isModeId(id)) {
             state.modeId = id;
             state.mapId = null;
             state.selectedHeroIds = [];
@@ -4143,7 +5108,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
             render();
             return;
         }
-        if (action === "select-map") {
+        if (action === "select-map" && isMapId(id)) {
             const map = DATA.maps[id];
             if (map && map.available) {
                 state.mapId = id;
@@ -4153,22 +5118,23 @@ Object.defineProperty(exports, "__esModule", { value: true });
             return;
         }
         if (action === "continue-maps") {
-            if (currentMap() && currentMap().available) {
+            const map = currentMap();
+            if (map && map.available) {
                 state.screen = "characters";
                 render();
             }
             return;
         }
-        if (action === "inspect-hero") {
+        if (action === "inspect-hero" && isCharacterId(id)) {
             state.focusedHeroId = id;
             render();
             return;
         }
-        if (action === "toggle-hero") {
+        if (action === "toggle-hero" && isCharacterId(id)) {
             toggleHero(id);
             return;
         }
-        if (action === "remove-hero") {
+        if (action === "remove-hero" && isCharacterId(id)) {
             toggleHero(id);
             return;
         }
@@ -4179,8 +5145,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
             }
             return;
         }
-        if (action === "play-preview") {
-            runAnimation(id, true);
+        if (action === "play-preview" && isCharacterId(id)) {
+            void runAnimation(id, true);
             return;
         }
         if (action === "start-battle") {
@@ -4188,19 +5154,20 @@ Object.defineProperty(exports, "__esModule", { value: true });
             return;
         }
         if (action === "execute-battle-action") {
-            executeBattleAction(button.getAttribute("data-skill"));
+            void executeBattleAction(button.getAttribute("data-skill"));
             return;
         }
         if (action === "play-team") {
-            runTeamAnimations();
+            void runTeamAnimations();
         }
     });
     window.addEventListener("eldrath:battle:started", function (event) {
-        state.battleState = event.detail.state;
+        const battleState = event.detail.state;
+        state.battleState = battleState;
         state.battleError = "";
         render();
-        if (!state.battleState.aguardandoJogador && !state.battleState.resultado)
-            advanceMachineTurns();
+        if (!battleState.aguardandoJogador && !battleState.resultado)
+            void advanceMachineTurns();
     });
     window.addEventListener("eldrath:battle:error", function (event) {
         state.battleError = event.detail.message || "Não foi possível iniciar a batalha.";
@@ -4209,7 +5176,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
     });
     document.addEventListener("click", function (event) {
         const target = event.target;
-        const play = target && target.closest("#btnPlay");
+        const play = target instanceof Element ? target.closest("#btnPlay") : null;
         if (!play)
             return;
         event.preventDefault();
@@ -4227,25 +5194,36 @@ Object.defineProperty(exports, "__esModule", { value: true });
 }());
 
     },
-    'app.js': function (module, exports, require) {
+    'ui/app.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-require("./game-data.js");
+require("../data/game-data.js");
+require("./main-scene.js");
 require("./game-engine.js");
 require("./combat-animations.js");
 require("./navigation.js");
 
     }  };
   const cache = Object.create(null);
-  function load(id) {
-    const key = id.replace(/^\.\//, "");
+  function resolveModule(from, request) {
+    const parts = request.startsWith(".") ? from.split("/").slice(0, -1) : [];
+    for (const segment of request.split("/")) {
+      if (!segment || segment === ".") continue;
+      if (segment === "..") parts.pop();
+      else parts.push(segment);
+    }
+    const resolved = parts.join("/");
+    return resolved.endsWith(".js") ? resolved : resolved + ".js";
+  }
+  function load(id, from) {
+    const key = from ? resolveModule(from, id) : id;
     if (cache[key]) return cache[key].exports;
     const factory = factories[key];
     if (!factory) throw new Error("Módulo TypeScript compilado não encontrado: " + key);
     const module = { exports: {} };
     cache[key] = module;
-    factory(module, module.exports, load);
+    factory(module, module.exports, function (request) { return load(request, key); });
     return module.exports;
   }
-  load("app.js");
+  load("ui/app.js");
 }());

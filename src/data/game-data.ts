@@ -1,7 +1,44 @@
+export type CharacterId = "guerreiro" | "mago" | "curandeiro" | "paladino" | "barbaro" | "assassino";
+export type EnemyId = "esqueleto" | "aranha" | "golem" | "guardiao" | "eldrath";
+export type MapId = "arena" | "covil" | "cripta" | "emBreve";
+export type ModeId = "duelo" | "raid" | "masmorra";
+export type RoleType = "tank" | "healer" | "damage";
+
+export interface CharacterStats { hp: number; atk: number; def: number; speed: number }
+export interface CharacterSkill {
+  name: string; unlock: string; cooldown: number; value: string; target: string;
+  effect: string; note: string;
+}
+export interface CharacterData {
+  id: CharacterId; name: string; role: string; roleType: RoleType; sprite: string;
+  spriteCols: number; spriteRows: number; stats: CharacterStats; lore: string;
+  passive: string; skills: CharacterSkill[];
+}
+export interface EnemyData {
+  id: EnemyId; name: string; type: string; sprite: string; spriteCols: number; spriteRows: number;
+  stats: CharacterStats & { initiative?: number }; lore: string; ability: string; behavior: string;
+}
+export interface MapData { id: MapId; name: string; image: string; width: number; height: number; available: boolean; description: string }
+export interface StageData { id: string; title: string; enemyIds: EnemyId[] }
+export interface DungeonData { mapId: MapId; title: string; available: boolean; stageIds: string[] }
+export interface ModeData {
+  id: ModeId; name: string; mapId: MapId; slots: number; description: string; details: string[];
+  victory: string; defeat: string; hazard: string;
+}
+export interface RosterValidation { valid: boolean; message: string }
+export interface EldrathGameDataContract {
+  characters: CharacterData[];
+  enemies: EnemyData[];
+  maps: Record<MapId, MapData>;
+  stages: StageData[];
+  dungeons: DungeonData[];
+  modes: Record<ModeId, ModeData>;
+}
+
 (function () {
   "use strict";
 
-  const characters = [
+  const characters: CharacterData[] = [
     {
       id: "guerreiro", name: "Guerreiro", role: "Tanque e controle", roleType: "tank",
       sprite: "assets/characters/guerreiro.png", spriteCols: 12, spriteRows: 8,
@@ -82,7 +119,7 @@
     }
   ];
 
-  const enemies = [
+  const enemies: EnemyData[] = [
     {
       id: "esqueleto", name: "Esqueleto", type: "Mob da Cripta", sprite: "assets/monsters/esqueleto.png", spriteCols: 12, spriteRows: 16,
       stats: { hp: 60, atk: 13, def: 4, speed: 5 },
@@ -120,38 +157,38 @@
     }
   ];
 
-  const maps = {
+  const maps: Record<MapId, MapData> = {
     arena: {
-      id: "arena", name: "Arena de Areia Negra", image: "assets/dungeons/Arena_1x1_Arena de Areia Negra.png", available: true,
+      id: "arena", name: "Arena de Areia Negra", image: "assets/dungeons/Arena_1x1_Arena de Areia Negra.png", width: 1672, height: 941, available: true,
       description: "Uma arena de combate neutra onde dois campeões se enfrentam em um duelo individual. Aqui, somente a habilidade e a estratégia determinam o vencedor."
     },
     covil: {
-      id: "covil", name: "Covil de Brasas", image: "assets/dungeons/RAID covil-de-brasas.png", available: true,
+      id: "covil", name: "Covil de Brasas", image: "assets/dungeons/RAID covil-de-brasas.png", width: 1679, height: 937, available: true,
       description: "Nas profundezas de um covil tomado pelo fogo e pelas brasas, Eldrath, o Devorador, aguarda aqueles que ousam desafiar seu poder. Apenas uma equipe preparada conseguirá sobreviver."
     },
     cripta: {
-      id: "cripta", name: "Cripta Sombria", image: "assets/dungeons/Masmorras cripta-sombria.png", available: true,
+      id: "cripta", name: "Cripta Sombria", image: "assets/dungeons/Masmorras cripta-sombria.png", width: 1376, height: 768, available: true,
       description: "Uma antiga cripta esquecida, repleta de criaturas que vagam entre as sombras. Aventure-se por seus corredores, enfrente os guardiões e descubra os perigos que aguardam nas profundezas."
     },
     emBreve: {
-      id: "emBreve", name: "Em breve", image: "", available: false,
+      id: "emBreve", name: "Em breve", image: "", width: 16, height: 9, available: false,
       description: "Uma nova região aguarda para ser descoberta. Novos inimigos e desafios serão revelados em futuras atualizações."
     }
   };
 
-  const stages = [
+  const stages: StageData[] = [
     { id: "1-1", title: "Primeiro contato", enemyIds: ["esqueleto", "aranha"] },
     { id: "1-2", title: "Profundezas da cripta", enemyIds: ["golem", "esqueleto"] },
     { id: "1-3", title: "Chefe final", enemyIds: ["guardiao"] }
   ];
 
   // Para adicionar uma masmorra: inclua seu mapa, estágios e este registro.
-  const dungeons = [
+  const dungeons: DungeonData[] = [
     { mapId: "cripta", title: "Mapa 1 · Cripta Sombria", available: true, stageIds: ["1-1", "1-2", "1-3"] },
     { mapId: "emBreve", title: "Mapa 2 · Em breve", available: false, stageIds: [] }
   ];
 
-  const modes = {
+  const modes: Record<ModeId, ModeData> = {
     duelo: {
       id: "duelo", name: "Duelo 1v1", mapId: "arena", slots: 2,
       description: "Entre em uma batalha individual contra outro campeão. Escolha seu personagem e enfrente um adversário em uma disputa onde apenas um sairá vitorioso.",
@@ -175,32 +212,5 @@
     }
   };
 
-  function validateRoster(modeId, characterIds) {
-    const mode = modes[modeId];
-    if (!mode) return { valid: false, message: "Escolha um modo para continuar." };
-    if (new Set(characterIds).size !== characterIds.length) return { valid: false, message: "Não é permitido repetir personagens." };
-    if (characterIds.some(function (id) { return !characters.some(function (hero) { return hero.id === id; }); })) {
-      return { valid: false, message: "A equipe contém um personagem desconhecido." };
-    }
-    if (characterIds.length < mode.slots) return { valid: false, message: "Escolha " + (mode.slots - characterIds.length) + " personagem(ns) para completar a equipe." };
-    if (characterIds.length !== mode.slots) return { valid: false, message: "Este modo aceita exatamente " + mode.slots + " personagem(ns)." };
-    if (mode.id === "raid") {
-      const party = characterIds.map(function (id) { return characters.find(function (hero) { return hero.id === id; }); });
-      const tanks = party.filter(function (hero) { return hero.roleType === "tank"; }).length;
-      const healers = party.filter(function (hero) { return hero.roleType === "healer"; }).length;
-      const damage = party.filter(function (hero) { return hero.roleType === "damage"; }).length;
-      if (tanks !== 1) return { valid: false, message: "A Raid exige exatamente 1 Tank. A equipe tem " + tanks + "." };
-      if (healers !== 1) return { valid: false, message: "A Raid exige exatamente 1 Curandeiro. A equipe tem " + healers + "." };
-      if (damage !== 2) return { valid: false, message: "A Raid exige exatamente 2 personagens de dano. A equipe tem " + damage + "." };
-    }
-    if (mode.id === "masmorra") {
-      const party = characterIds.map(function (id) { return characters.find(function (hero) { return hero.id === id; }); });
-      const tanks = party.filter(function (hero) { return hero.roleType === "tank"; }).length;
-      if (tanks !== 1) return { valid: false, message: "A Masmorra exige exatamente 1 Tank. A equipe tem " + tanks + "." };
-      if (!party.some(function (hero) { return hero.id === "curandeiro"; })) return { valid: false, message: "A Masmorra exige um Curandeiro na equipe." };
-    }
-    return { valid: true, message: mode.id === "raid" ? "Composição válida: 1 Tank, 1 Curandeiro e 2 personagens de dano." : "Equipe válida para este modo." };
-  }
-
-  window.EldrathGameData = { characters: characters, enemies: enemies, maps: maps, stages: stages, dungeons: dungeons, modes: modes, validateRoster: validateRoster };
+  window.EldrathGameData = { characters: characters, enemies: enemies, maps: maps, stages: stages, dungeons: dungeons, modes: modes };
 }());
