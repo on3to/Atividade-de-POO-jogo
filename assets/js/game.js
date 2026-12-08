@@ -1,4 +1,4 @@
-(function () {
+﻿(function () {
   "use strict";
   const factories = {    'game/balanceamento.js': function (module, exports, require) {
 "use strict";
@@ -202,6 +202,7 @@ class MotorDeTurnos {
         this._indiceNaFila = -1;
         this._combatenteDaVez = null;
         this._resultado = null;
+        this._ultimaAcao = null;
         this._equipeA = equipeA;
         this._equipeB = equipeB;
         this._cenario = cenario;
@@ -237,6 +238,10 @@ class MotorDeTurnos {
     get resultado() {
         return this._resultado;
     }
+    // Última ação executada nesta luta.
+    get ultimaAcao() {
+        return this._ultimaAcao ? { ...this._ultimaAcao, alvosIds: [...this._ultimaAcao.alvosIds] } : null;
+    }
     // Se o combatente da vez espera uma decisão do jogador.
     get aguardandoJogador() {
         return this._combatenteDaVez !== null && this.estrategiaDaVez() === null;
@@ -263,9 +268,30 @@ class MotorDeTurnos {
         const ator = this._combatenteDaVez;
         if (!ator || this._resultado)
             throw new excecoes_js_1.AcaoInvalidaError('a luta já terminou.');
+        const alvosIds = this.capturarAlvosDaAcao(ator, acao);
+        this._ultimaAcao = {
+            atorId: ator.id,
+            habilidadeNome: acao.habilidade.nome,
+            tipoAlvo: acao.habilidade.tipoAlvo,
+            alvoId: acao.alvo?.id ?? null,
+            alvosIds,
+        };
         acao.habilidade.executar(ator, acao.alvo, this);
         this.finalizarTurno(ator);
         this.prepararProximoTurno();
+    }
+    capturarAlvosDaAcao(ator, acao) {
+        switch (acao.habilidade.tipoAlvo) {
+            case 'todosInimigos':
+                return this.inimigosDe(ator).map((inimigo) => inimigo.id);
+            case 'todosAliados':
+                return this.aliadosDe(ator).map((aliado) => aliado.id);
+            case 'proprio':
+                return [ator.id];
+            case 'inimigo':
+            case 'aliado':
+                return acao.alvo ? [acao.alvo.id] : [];
+        }
     }
     // Pede à IA a ação do combatente da vez e a executa.
     avancarTurnoIA() {
@@ -590,6 +616,8 @@ class Encontro extends ModoBatalha {
     // Cria o encontro com os heróis do jogador.
     constructor(herois, cenario, registro, aoConcluir, iaDosHerois) {
         super(cenario, registro);
+        this._concluido = false;
+        this._xpGanhoConcedido = 0;
         this._herois = [...herois];
         this._aoConcluir = aoConcluir;
         this._iaDosHerois = iaDosHerois;
@@ -597,6 +625,14 @@ class Encontro extends ModoBatalha {
     // Heróis do encontro.
     get herois() {
         return this._herois;
+    }
+    // XP por herói creditado ao encerrar o encontro.
+    get xpGanhoConcedido() {
+        return this._xpGanhoConcedido;
+    }
+    // Se o encontro já entregou a recompensa final.
+    get recompensaCreditada() {
+        return this._concluido && this._xpGanhoConcedido > 0;
     }
     // Confere quantidade, classes repetidas, papéis e classes obrigatórias.
     validarParticipantes() {
@@ -617,8 +653,12 @@ class Encontro extends ModoBatalha {
     resultadoNoLimiteDeRodadas(_herois, inimigos) {
         return { vencedora: inimigos, motivo: 'Derrota: os heróis não venceram dentro do limite de rodadas.' };
     }
-    // Encerra a partida e entrega o XP.
+    // Encerra a partida e entrega o XP uma única vez.
     concluir(resultado, xpGanho) {
+        if (this._concluido)
+            return;
+        this._concluido = true;
+        this._xpGanhoConcedido = xpGanho;
         this.encerrar(resultado);
         if (xpGanho > 0)
             this.registro.registrar('aviso', `Cada herói ganhou ${xpGanho} de XP.`);
@@ -633,8 +673,9 @@ exports.Encontro = Encontro;
 // Masmorra: 2 heróis enfrentam 3 estágios seguidos, o último com o chefe.
 class Masmorra extends Encontro {
     // Cria a Masmorra.
-    constructor(herois, registro, aoConcluir, iaDosHerois = null, estagioInicial = 1, xpAcumulado = 0) {
+    constructor(herois, registro, aoConcluir, iaDosHerois = null, estagioInicial = 1, xpAcumulado = 0, pausarEntreEstagios = false) {
         super(herois, new cenarios_js_1.CriptaSombria(), registro, aoConcluir, iaDosHerois);
+        this._estagioPendente = null;
         if (!Number.isInteger(estagioInicial) || estagioInicial < 1 || estagioInicial > Masmorra.ESTAGIOS.length) {
             throw new excecoes_js_1.BatalhaInvalidaError('O estágio salvo da Masmorra é inválido.');
         }
@@ -642,6 +683,7 @@ class Masmorra extends Encontro {
             throw new excecoes_js_1.BatalhaInvalidaError('O XP salvo da Masmorra é inválido.');
         this._indiceDoEstagio = estagioInicial - 1;
         this._xpAcumulado = xpAcumulado;
+        this._pausarEntreEstagios = pausarEntreEstagios;
     }
     // Nome do modo.
     get nome() {
@@ -655,6 +697,24 @@ class Masmorra extends Encontro {
     get totalDeEstagios() {
         return Masmorra.ESTAGIOS.length;
     }
+    // XP acumulado até o momento nesta incursão da Masmorra.
+    get xpAcumulado() {
+        return this._xpAcumulado;
+    }
+    // Resultado do estágio recém-concluído aguardando o jogador avançar.
+    get estagioPendente() {
+        return this._estagioPendente ? { ...this._estagioPendente } : null;
+    }
+    // Avança ao próximo estágio após a pausa de vitória intermediária.
+    avancarParaProximoEstagio() {
+        if (!this._estagioPendente || this.terminou) {
+            throw new excecoes_js_1.AcaoInvalidaError('não há próximo estágio aguardando avanço.');
+        }
+        this._estagioPendente = null;
+        this._indiceDoEstagio += 1;
+        this.recuperarHerois();
+        this.iniciarLuta(...this.montarEstagio());
+    }
     // Dois heróis de classes distintas, sem papel ou classe obrigatórios.
     get regrasDeComposicao() {
         return exports.REGRAS_DE_COMPOSICAO.masmorra;
@@ -666,12 +726,26 @@ class Masmorra extends Encontro {
     // Vitória avança de estágio; derrota ou último estágio encerram e entregam o XP.
     aoTerminarLuta(resultado) {
         if (!this.heroisVenceram(resultado)) {
+            this._estagioPendente = null;
             this.concluir({ vencedora: resultado.vencedora, motivo: `Derrota na Masmorra: ${resultado.motivo}` }, this._xpAcumulado);
             return;
         }
-        this._xpAcumulado += balanceamento_js_1.PROGRESSAO.xpPorEstagioDaMasmorra[this._indiceDoEstagio];
+        const xpDoEstagio = balanceamento_js_1.PROGRESSAO.xpPorEstagioDaMasmorra[this._indiceDoEstagio];
+        this._xpAcumulado += xpDoEstagio;
         if (this._indiceDoEstagio === Masmorra.ESTAGIOS.length - 1) {
+            this._estagioPendente = null;
             this.concluir({ vencedora: resultado.vencedora, motivo: 'Masmorra concluída!' }, this._xpAcumulado);
+            return;
+        }
+        if (this._pausarEntreEstagios) {
+            const estagioConcluido = this._indiceDoEstagio + 1;
+            this._estagioPendente = {
+                estagioConcluido,
+                proximoEstagio: estagioConcluido + 1,
+                xpDoEstagio,
+                xpAcumulado: this._xpAcumulado,
+                motivo: `Estágio 1-${estagioConcluido} concluído!`,
+            };
             return;
         }
         this._indiceDoEstagio += 1;
@@ -1493,6 +1567,8 @@ class SaveStore {
                 !Number.isFinite(campaign.accruedXp) || campaign.accruedXp < 0 ||
                 !['new', 'in-progress', 'completed'].includes(campaign.status) ||
                 typeof campaign.result !== 'string' ||
+                (campaign.outcome !== undefined && !['victory', 'defeat', 'draw'].includes(campaign.outcome)) ||
+                (campaign.rewardXp !== undefined && (!Number.isFinite(campaign.rewardXp) || campaign.rewardXp < 0)) ||
                 (campaign.mode !== null && !['duelo', 'raid', 'masmorra'].includes(campaign.mode))) {
                 throw new Error('Uma campanha no arquivo de save está inválida.');
             }
@@ -2499,8 +2575,16 @@ class ConversorParaTela {
             aguardandoJogador: !modo.terminou && motor.aguardandoJogador,
             equipes: [ConversorParaTela.equipe(equipeA, motor), ConversorParaTela.equipe(equipeB, motor)],
             avisos: ConversorParaTela.avisos(modo, [...equipeA.membros, ...equipeB.membros]),
-            estagio: modo instanceof batalha_js_1.Masmorra ? { atual: modo.estagioAtual, total: modo.totalDeEstagios } : null,
-            resultado: resultado ? { vencedor: resultado.vencedora?.nome ?? null, motivo: resultado.motivo } : null,
+            estagio: modo instanceof batalha_js_1.Masmorra ? { atual: modo.estagioAtual, total: modo.totalDeEstagios, xpAcumulado: modo.xpAcumulado } : null,
+            estagioPendente: modo instanceof batalha_js_1.Masmorra ? modo.estagioPendente : null,
+            resultado: resultado ? {
+                vencedor: resultado.vencedora?.nome ?? null,
+                motivo: resultado.motivo,
+                ladoVencedor: resultado.vencedora === equipeA ? 0 : resultado.vencedora === equipeB ? 1 : null,
+                // XP que cada herói recebeu ao encerrar o encontro (o Duelo não concede XP).
+                xpPorHeroi: modo instanceof batalha_js_1.Encontro ? modo.xpGanhoConcedido : 0,
+            } : null,
+            ultimaAcao: motor.ultimaAcao,
         };
     }
     // Ações do combatente da vez: ataque básico primeiro, depois as habilidades liberadas.
@@ -2632,9 +2716,17 @@ class Jogo {
         return this.comecar(new batalha_js_1.Raid(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle)));
     }
     // Começa uma Masmorra com 2 heróis da conta.
-    iniciarMasmorra(idConta, classes, controle = 'jogador', estagioInicial = 1, xpAcumulado = 0) {
+    iniciarMasmorra(idConta, classes, controle = 'jogador', estagioInicial = 1, xpAcumulado = 0, pausarEntreEstagios = false) {
         const herois = this.heroisDaConta(idConta, classes);
-        return this.comecar(new batalha_js_1.Masmorra(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle), estagioInicial, xpAcumulado));
+        return this.comecar(new batalha_js_1.Masmorra(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle), estagioInicial, xpAcumulado, pausarEntreEstagios));
+    }
+    // Avança a Masmorra para o próximo estágio depois da tela de estágio concluído.
+    avancarEstagio() {
+        const modo = this.modoAtual();
+        if (!(modo instanceof batalha_js_1.Masmorra))
+            throw new excecoes_js_1.AcaoInvalidaError('só a Masmorra tem estágios.');
+        modo.avancarParaProximoEstagio();
+        return this.estadoDaBatalha();
     }
     // ---------- Turnos ----------
     // Estado atual da arena.
@@ -2666,7 +2758,7 @@ class Jogo {
     // Executa turnos da máquina até ser a vez do jogador ou a partida acabar.
     avancarAteVezDoJogador() {
         const modo = this.modoAtual();
-        while (!modo.terminou && !modo.motor.aguardandoJogador)
+        while (!modo.terminou && !modo.motor.aguardandoJogador && !(modo instanceof batalha_js_1.Masmorra && modo.estagioPendente))
             modo.motor.avancarTurnoIA();
         return this.estadoDaBatalha();
     }
@@ -3457,28 +3549,28 @@ Object.defineProperty(exports, "__esModule", { value: true });
             behavior: "Ressurge uma vez com 30% da vida. Usa a lâmina quando disponível; caso contrário, ataca o herói da frente."
         },
         {
-            id: "aranha", name: "Aranha Venenosa", type: "Mob da Cripta", sprite: "assets/monsters/aranha.png", spriteCols: 6, spriteRows: 8,
+            id: "aranha", name: "Aranha Venenosa", type: "Mob da Cripta", sprite: "assets/monsters/aranha.png", spriteCols: 6, spriteRows: 9,
             stats: { hp: 45, atk: 11, def: 2, speed: 8 },
             lore: "Aracnídeo gigante que espreita nas teias superiores da cripta e injeta toxina cumulativa.",
             ability: "Picada: recarga 3; causa Veneno.",
             behavior: "Foca o herói com menos vida. O Veneno causa 5 de dano por carga, até 3 cargas."
         },
         {
-            id: "golem", name: "Golem de Pedra", type: "Mob da Cripta", sprite: "assets/monsters/golem.png", spriteCols: 6, spriteRows: 8,
+            id: "golem", name: "Golem de Pedra", type: "Mob da Cripta", sprite: "assets/monsters/golem.png", spriteCols: 6, spriteRows: 9,
             stats: { hp: 100, atk: 14, def: 8, speed: 2 },
             lore: "Colosso rúnico talhado nas rochas abissais. Sua carapaça exige efeitos contínuos ou magia.",
             ability: "Pancada Sísmica: recarga 4; causa 10 de dano em área.",
             behavior: "Imune a Veneno, Queimadura e Sangramento; usa a Pancada Sísmica quando disponível."
         },
         {
-            id: "guardiao", name: "Guardião Caído", type: "Chefe da Cripta", sprite: "assets/monsters/guardiao.png", spriteCols: 6, spriteRows: 8,
+            id: "guardiao", name: "Guardião Caído", type: "Chefe da Cripta", sprite: "assets/monsters/guardiao.png", spriteCols: 6, spriteRows: 9,
             stats: { hp: 220, atk: 18, def: 6, speed: 4, initiative: 10 },
             lore: "Um antigo guardião que teve sua alma consumida pela escuridão. Sua força devastadora representa o último obstáculo para aqueles que desejam conquistar a Cripta Sombria.",
             ability: "Golpe Devastador: recarga 3; causa 40 de dano em um alvo e é anunciado antes de ser executado.",
             behavior: "O anúncio dá uma rodada para preparar a defesa. Stun cancela o golpe; o alvo é provocado ou, sem provocação, o herói de maior ataque."
         },
         {
-            id: "eldrath", name: "Eldrath, o Devorador", type: "Chefe da Raid", sprite: "assets/monsters/eldrath.png", spriteCols: 6, spriteRows: 8,
+            id: "eldrath", name: "Eldrath, o Devorador", type: "Chefe da Raid", sprite: "assets/monsters/eldrath.png", spriteCols: 6, spriteRows: 9,
             stats: { hp: 400, atk: 20, def: 7, speed: 10, initiative: 10 },
             lore: "Uma criatura ancestral que domina o Covil de Brasas. Eldrath possui ataques devastadores e utiliza o poder das chamas para consumir seus adversários.",
             ability: "Esmagador: ataque anunciado com antecedência, indicando alvo e dano.",
@@ -3497,10 +3589,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
         cripta: {
             id: "cripta", name: "Cripta Sombria", image: "assets/dungeons/Masmorras cripta-sombria.png", width: 1376, height: 768, available: true,
             description: "Uma antiga cripta esquecida, repleta de criaturas que vagam entre as sombras. Aventure-se por seus corredores, enfrente os guardiões e descubra os perigos que aguardam nas profundezas."
-        },
-        emBreve: {
-            id: "emBreve", name: "Em breve", image: "", width: 16, height: 9, available: false,
-            description: "Uma nova região aguarda para ser descoberta. Novos inimigos e desafios serão revelados em futuras atualizações."
         }
     };
     const stages = [
@@ -3510,8 +3598,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
     ];
     // Para adicionar uma masmorra: inclua seu mapa, estágios e este registro.
     const dungeons = [
-        { mapId: "cripta", title: "Mapa 1 · Cripta Sombria", available: true, stageIds: ["1-1", "1-2", "1-3"] },
-        { mapId: "emBreve", title: "Mapa 2 · Em breve", available: false, stageIds: [] }
+        { mapId: "cripta", title: "Cripta Sombria", available: true, stageIds: ["1-1", "1-2", "1-3"] }
     ];
     const modes = {
         duelo: {
@@ -3578,7 +3665,8 @@ class SpriteSheet {
         return request;
     }
     setFrame(node, frame) {
-        const row = Math.max(0, Math.min(this.rows - 1, Math.trunc(frame.row)));
+        // Linhas fracionárias permitem um ajuste fino do recorte vertical em folhas desalinhadas.
+        const row = Math.max(0, Math.min(this.rows - 1, Number.isFinite(frame.row) ? frame.row : 0));
         const column = Math.max(0, Math.min(this.columns - 1, Math.trunc(frame.column)));
         node.style.backgroundImage = "url(\"" + encodeURI(this.source) + "\")";
         node.style.backgroundSize = (this.columns * 100) + "% " + (this.rows * 100) + "%";
@@ -3615,16 +3703,34 @@ function idleClip(row, columns) {
         loop: true,
     };
 }
-function fixedAttackRow(actorId, rows) {
-    if (actorId === "aranha")
-        return Math.min(7, rows - 1);
-    if (actorId === "golem")
-        return Math.min(7, rows - 1);
-    if (actorId === "guardiao")
-        return Math.min(4, rows - 1);
-    if (actorId === "eldrath")
-        return Math.min(4, rows - 1);
-    return null;
+const MONSTER_SHEETS = {
+    // Nas folhas de Eldrath e do Guardião a arte das linhas 4 e 7 fica alguns pixels abaixo da grade uniforme
+    // (724 px / 9): o deslocamento fracionário evita que os pés do cavaleiro da linha 3 apareçam.
+    eldrath: { idleRow: 7.01, attackRow: 4.06, deathRow: 8, artFaces: "right" },
+    guardiao: { idleRow: 0, attackRow: 4.06, deathRow: 8, artFaces: null },
+    aranha: { idleRow: 0, attackRow: 7, deathRow: 8, artFaces: null },
+    golem: { idleRow: 0, attackRow: 7, deathRow: 8, artFaces: null },
+};
+function monsterProfile(actor, sheet, columns, rows) {
+    if (rows <= Math.max(sheet.idleRow, sheet.attackRow, sheet.deathRow))
+        return null;
+    const idle = idleClip(sheet.idleRow, columns);
+    const attack = makeClip(sheet.attackRow, columns, actor.id === "eldrath" ? 96 : 78);
+    const directions = Array.from({ length: 8 });
+    return {
+        actorId: actor.id,
+        source: actor.sprite,
+        columns: columns,
+        rows: rows,
+        idleByDirection: directions.map(function () { return idle; }),
+        attackByDirection: directions.map(function () { return attack; }),
+        castByDirection: directions.map(function () { return attack; }),
+        hit: null,
+        death: makeClip(sheet.deathRow, columns, 95),
+        hitDuration: 280,
+        deathDuration: 520,
+        artFaces: sheet.artFaces,
+    };
 }
 function getAnimationProfile(actor) {
     const key = [actor.id, actor.sprite, actor.spriteCols, actor.spriteRows].join(":");
@@ -3633,13 +3739,14 @@ function getAnimationProfile(actor) {
         return cached;
     const columns = Math.max(1, Math.trunc(actor.spriteCols));
     const rows = Math.max(1, Math.trunc(actor.spriteRows));
+    const monsterSheet = MONSTER_SHEETS[actor.id];
+    const monster = monsterSheet ? monsterProfile(actor, monsterSheet, columns, rows) : null;
+    if (monster) {
+        profiles.set(key, monster);
+        return monster;
+    }
     const directionCount = Math.min(8, rows);
-    const specialAttackRow = fixedAttackRow(actor.id, rows);
-    const attackRows = Array.from({ length: directionCount }, function (_, direction) {
-        if (specialAttackRow !== null)
-            return specialAttackRow;
-        return direction;
-    });
+    const attackRows = Array.from({ length: directionCount }, function (_, direction) { return direction; });
     const idleByDirection = attackRows.map(function (_, direction) { return idleClip(direction, columns); });
     const attackByDirection = attackRows.map(function (row) { return makeClip(row, columns, 78); });
     const castByDirection = attackRows.map(function (row, direction) {
@@ -3649,8 +3756,6 @@ function getAnimationProfile(actor) {
                 direction >= 5 ? Math.min(6, rows - 1) : Math.min(2, rows - 1);
             return makeClip(castRow, columns, 105, Math.min(4, columns));
         }
-        if (actor.id === "eldrath")
-            return makeClip(Math.min(4, rows - 1), columns, 96);
         return makeClip(row, columns, 92, Math.min(5, columns));
     });
     const profile = {
@@ -3667,6 +3772,7 @@ function getAnimationProfile(actor) {
         death: null,
         hitDuration: 280,
         deathDuration: 520,
+        artFaces: null,
     };
     profiles.set(key, profile);
     return profile;
@@ -3702,6 +3808,8 @@ class AnimationController {
         this.disposed = false;
         this.complete = null;
         this.visualAnimation = null;
+        // Garante o fim de um clipe único mesmo se requestAnimationFrame for suspenso (aba em segundo plano).
+        this.safetyTimer = 0;
         this.sprite = sprite;
         this.profile = profile;
         this.sheet = new sprite_sheet_js_1.SpriteSheet({
@@ -3714,6 +3822,7 @@ class AnimationController {
         void this.sheet.preload().catch(function () {
             sprite.dataset.animationLoadError = "true";
         });
+        this.faceTowardOpponents();
         this.playLoop("idle");
     }
     get element() { return this.sprite; }
@@ -3775,6 +3884,9 @@ class AnimationController {
             return;
         this.dead = true;
         this.cancelCurrentClip();
+        const death = this.profile.death;
+        if (death && death.frames.length)
+            this.sheet.setFrame(this.sprite, death.frames[death.frames.length - 1]);
         this.sprite.dataset.animationState = "death";
         this.sprite.classList.add("animation-dead");
         activeControllers.delete(this);
@@ -3836,6 +3948,19 @@ class AnimationController {
             frameRequest = 0;
         }
     }
+    // Folhas não direcionais (ex.: Eldrath) só têm poses olhando para um lado: espelha a arte
+    // pela propriedade `scale`, sem tocar em `transform`, que as investidas e o tremor usam.
+    setFacingLeft(left) {
+        if (this.profile.artFaces !== "right")
+            return;
+        this.sprite.style.scale = left ? "-1 1" : "";
+    }
+    faceTowardOpponents() {
+        if (this.profile.artFaces !== "right")
+            return;
+        const unit = this.sprite.closest(".flow-battle-unit, .demo-unit");
+        this.setFacingLeft(unit instanceof HTMLElement && (unit.dataset.side === "enemy" || unit.classList.contains("enemy")));
+    }
     directionToward(target) {
         if (!target || target === this.sprite)
             return this.direction;
@@ -3843,6 +3968,8 @@ class AnimationController {
         const targetRect = target.getBoundingClientRect();
         const dx = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
         const dy = targetRect.top + targetRect.height / 2 - sourceRect.top - sourceRect.height / 2;
+        if (Math.abs(dx) > 1)
+            this.setFacingLeft(dx < 0);
         // As folhas usam down, down-left, left, up-left, up, up-right, right, down-right.
         const direction = Math.round(Math.atan2(dx, dy) / (Math.PI / 4));
         return (8 - direction) % 8;
@@ -3858,6 +3985,15 @@ class AnimationController {
         this.sprite.dataset.animationState = state;
         this.sheet.setFrame(this.sprite, clip.frames[0]);
         this.sprite.dataset.animationFrame = "0";
+        this.clearSafetyTimer();
+        if (!loops) {
+            const interval = this.reducedMotion ? Math.max(45, clip.frameDuration * 0.7) : clip.frameDuration;
+            this.safetyTimer = window.setTimeout(() => {
+                this.safetyTimer = 0;
+                if (this.clip === clip && !this.disposed)
+                    this.finishOneShot();
+            }, clip.frames.length * interval + 400);
+        }
         if (this.reducedMotion && loops)
             activeControllers.delete(this);
         else {
@@ -3865,7 +4001,13 @@ class AnimationController {
             scheduleFrame();
         }
     }
+    clearSafetyTimer() {
+        if (this.safetyTimer)
+            window.clearTimeout(this.safetyTimer);
+        this.safetyTimer = 0;
+    }
     finishOneShot() {
+        this.clearSafetyTimer();
         this.clip = null;
         const resolve = this.complete;
         this.complete = null;
@@ -3875,6 +4017,7 @@ class AnimationController {
             resolve();
     }
     cancelCurrentClip() {
+        this.clearSafetyTimer();
         this.clip = null;
         if (this.visualAnimation)
             this.visualAnimation.cancel();
@@ -3895,7 +4038,8 @@ class AnimationController {
             return Promise.resolve();
         const animation = this.sprite.animate(keyframes, { duration: duration, easing: easing, fill: "forwards" });
         this.visualAnimation = animation;
-        return animation.finished.catch(function () { }).then(() => {
+        const limit = new Promise(function (resolve) { window.setTimeout(resolve, duration + 300); });
+        return Promise.race([animation.finished.catch(function () { }), limit]).then(() => {
             if (this.visualAnimation === animation) {
                 animation.cancel();
                 this.visualAnimation = null;
@@ -4081,11 +4225,29 @@ class TrilhaSonora {
         const volumeInicial = this.audio.volume;
         return new Promise((resolve) => {
             let inicio = 0;
+            let concluido = false;
+            // Se o navegador suspender requestAnimationFrame (aba em segundo plano), o fade termina
+            // pelo temporizador; sem isso `_processando` ficaria preso e nenhuma trilha trocaria mais.
+            const limite = window.setTimeout(() => {
+                if (concluido)
+                    return;
+                if (this._fadeFrame)
+                    window.cancelAnimationFrame(this._fadeFrame);
+                this.audio.volume = this.audio.paused ? 0 : Math.max(0, Math.min(1, volumeDestino()));
+                finalizar();
+            }, FADE_DURATION_MS + 250);
+            const finalizar = () => {
+                concluido = true;
+                window.clearTimeout(limite);
+                this._fadeFrame = 0;
+                resolve();
+            };
             const atualizar = (tempo) => {
+                if (concluido)
+                    return;
                 if (this.audio.paused) {
                     this.audio.volume = 0;
-                    this._fadeFrame = 0;
-                    resolve();
+                    finalizar();
                     return;
                 }
                 if (!inicio)
@@ -4094,8 +4256,7 @@ class TrilhaSonora {
                 const alvo = Math.max(0, Math.min(1, volumeDestino()));
                 this.audio.volume = Math.max(0, Math.min(1, volumeInicial + (alvo - volumeInicial) * progresso));
                 if (progresso >= 1) {
-                    this._fadeFrame = 0;
-                    resolve();
+                    finalizar();
                 }
                 else {
                     this._fadeFrame = window.requestAnimationFrame(atualizar);
@@ -5096,24 +5257,31 @@ function activeCampaignData() {
         throw new Error('A campanha ativa não foi encontrada.');
     return { profile, campaign };
 }
+function desfechoDaBatalha(estado) {
+    if (!estado.resultado)
+        return undefined;
+    if (estado.resultado.ladoVencedor === 0)
+        return 'victory';
+    return estado.resultado.ladoVencedor === null ? 'draw' : 'defeat';
+}
 function atualizarProgressoDaCampanha(estado) {
     if (!campanhaAtiva)
         return estado;
     const { profile, campaign } = activeCampaignData();
-    const stage = estado.estagio?.atual ?? 1;
-    let accruedXp = campaign.accruedXp;
-    if (campaign.mode === 'masmorra' && stage > campaign.currentStage) {
-        for (let finishedStage = campaign.currentStage; finishedStage < stage; finishedStage += 1) {
-            accruedXp += balanceamento_js_1.PROGRESSAO.xpPorEstagioDaMasmorra[finishedStage - 1] || 0;
-        }
-    }
+    const pendente = estado.estagioPendente;
+    // Com um estágio vencido aguardando avanço, o save já aponta para o próximo estágio:
+    // recarregar a página retoma dali, sem repetir a luta vencida.
+    const stage = pendente ? pendente.proximoEstagio : (estado.estagio?.atual ?? 1);
+    const accruedXp = pendente ? pendente.xpAcumulado : (estado.estagio ? estado.estagio.xpAcumulado : campaign.accruedXp);
+    const outcome = desfechoDaBatalha(estado);
     try {
         saves.updateCampaign(profile.id, campaign.id, {
             currentStage: stage,
             totalStages: estado.estagio?.total ?? campaign.totalStages,
             accruedXp,
             status: estado.resultado ? 'completed' : 'in-progress',
-            result: estado.resultado?.motivo || '',
+            result: estado.resultado?.motivo || (pendente ? pendente.motivo : ''),
+            ...(outcome ? { outcome, rewardXp: estado.resultado?.xpPorHeroi ?? 0 } : {}),
         });
     }
     catch (error) {
@@ -5121,6 +5289,16 @@ function atualizarProgressoDaCampanha(estado) {
         window.dispatchEvent(new CustomEvent('eldrath:save:error', { detail: { message } }));
     }
     return estado;
+}
+function progressoDosHerois(xpGanho) {
+    if (!campanhaAtiva)
+        return [];
+    const { campaign } = activeCampaignData();
+    const selecionadas = new Set(campaign.selectedCharacterIds.map((id) => CLASSE_POR_ID[id]));
+    const ganho = Math.max(0, xpGanho);
+    return jogo.abrirConta(campaign.accountId).personagens
+        .filter((personagem) => selecionadas.has(personagem.classe))
+        .map((personagem) => ({ ...personagem, nivelAnterior: jogo_js_1.Progressao.nivelPorXp(Math.max(0, personagem.xp - ganho)) }));
 }
 function createCampaign(profileId) {
     const campaign = saves.createCampaign(profileId);
@@ -5240,7 +5418,7 @@ function iniciarBatalha(config) {
     if (config.mode === 'raid')
         return atualizarProgressoDaCampanha(jogo.iniciarRaid(accountId, selecionados.map((item) => item.classe), 'jogador'));
     if (config.mode === 'masmorra')
-        return atualizarProgressoDaCampanha(jogo.iniciarMasmorra(accountId, selecionados.map((item) => item.classe), 'jogador', stage, accruedXp));
+        return atualizarProgressoDaCampanha(jogo.iniciarMasmorra(accountId, selecionados.map((item) => item.classe), 'jogador', stage, accruedXp, true));
     throw new Error('Modo de batalha desconhecido.');
 }
 const runtime = {
@@ -5263,6 +5441,8 @@ const runtime = {
     },
     execute: (nome, alvoId) => atualizarProgressoDaCampanha(jogo.executarAcao(nome, alvoId || null)),
     advanceAI: () => atualizarProgressoDaCampanha(jogo.avancarTurnoIA()),
+    advanceStage: () => atualizarProgressoDaCampanha(jogo.avancarEstagio()),
+    getHeroProgress: progressoDosHerois,
     start: iniciarBatalha,
     synchronizeCatalog: sincronizarCatalogo,
     savesArePersistent: () => saves.persistent,
@@ -5353,6 +5533,14 @@ const EFFECT_METRICS = {
     function wait(milliseconds) {
         return new Promise(function (resolve) { window.setTimeout(resolve, milliseconds); });
     }
+    // Resolve quando a animação termina ou, no máximo, após o limite: o combate nunca fica
+    // preso esperando um evento que o navegador suspendeu (aba em segundo plano).
+    function settleWithin(promise, limit) {
+        return new Promise(function (resolve) {
+            const timer = window.setTimeout(resolve, limit);
+            promise.catch(function () { }).then(function () { window.clearTimeout(timer); resolve(); });
+        });
+    }
     function normalizedActionName(actionName) {
         return actionName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     }
@@ -5393,6 +5581,14 @@ const EFFECT_METRICS = {
             visual === "spin" || visual === "meteor" || visual === "heal")
             return "effect-" + visual;
         return "effect-slash";
+    }
+    // Sprites vivos do mesmo lado (aliados) ou do lado oposto (inimigos) de quem age.
+    // Usa o lado da unidade, não o tipo do sprite: no Duelo o adversário também é um herói.
+    function sideSelector(source, allies) {
+        const unit = source.closest(".flow-battle-unit");
+        const side = unit instanceof HTMLElement && unit.dataset.side === "enemy" ? "enemy" : "hero";
+        const wanted = allies ? side : (side === "hero" ? "enemy" : "hero");
+        return ".flow-battle-unit." + wanted + ":not(.is-defeated) :is(.hero-sprite, .enemy-sprite)";
     }
     function targetsIn(stage, selector, fallback) {
         if (!stage)
@@ -5447,13 +5643,15 @@ const EFFECT_METRICS = {
         const maxY = stageRect.bottom - safeInset - sourceRect.bottom;
         const offsetX = maxX < minX ? 0 : Math.min(maxX, Math.max(minX, requestedX));
         const offsetY = maxY < minY ? 0 : Math.min(maxY, Math.max(minY, requestedY));
-        const offset = "translate(" + offsetX + "px, " + offsetY + "px)";
+        // Um sprite espelhado por `scale: -1 1` inverte o eixo X do `transform` animado.
+        const mirrored = /^-/.test(source.style.scale || "");
+        const offset = "translate(" + (mirrored ? -offsetX : offsetX) + "px, " + offsetY + "px)";
         const movement = source.animate([
             { transform: "translate(0, 0)" },
             { transform: offset, offset: .58 },
             { transform: "translate(0, 0)" },
         ], { duration: duration, easing: "cubic-bezier(.2,.72,.22,1)" });
-        return movement.finished.catch(function () { }).then(function () { });
+        return settleWithin(movement.finished, duration + 300).then(function () { movement.cancel(); });
     }
     function animateProjectile(stage, source, target, projectileClass = "effect-fireball", impactClass = "effect-impact") {
         return new Promise(function (resolve) {
@@ -5464,7 +5662,8 @@ const EFFECT_METRICS = {
             const stageRect = stage.getBoundingClientRect();
             const fromRect = source.getBoundingClientRect();
             const toRect = target.getBoundingClientRect();
-            const fromX = fromRect.left - stageRect.left + fromRect.width * .68;
+            const mouth = /^-/.test(source.style.scale || "") ? .32 : .68;
+            const fromX = fromRect.left - stageRect.left + fromRect.width * mouth;
             const fromY = fromRect.top - stageRect.top + fromRect.height * .36;
             const toX = toRect.left - stageRect.left + toRect.width * .47;
             const toY = toRect.top - stageRect.top + toRect.height * .43;
@@ -5475,7 +5674,11 @@ const EFFECT_METRICS = {
             fireball.style.left = (fromX - projectileSize / 2) + "px";
             fireball.style.top = (fromY - projectileSize / 2) + "px";
             stage.appendChild(fireball);
+            let settled = false;
             const finish = function () {
+                if (settled)
+                    return;
+                settled = true;
                 fireball.remove();
                 placeEffect(stage, target, impactClass);
                 resolve();
@@ -5489,7 +5692,9 @@ const EFFECT_METRICS = {
                 { transform: "translate(" + (toX - fromX) + "px, " + (toY - fromY) + "px) scale(1.2)" },
             ], { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 350 : 760, easing: "linear", fill: "forwards" });
             movement.onfinish = finish;
-            movement.oncancel = function () { fireball.remove(); resolve(); };
+            movement.oncancel = function () { if (settled)
+                return; settled = true; fireball.remove(); resolve(); };
+            window.setTimeout(finish, 760 + 300);
         });
     }
     async function play(heroId, source, target, actionName = "") {
@@ -5519,15 +5724,17 @@ const EFFECT_METRICS = {
         if (visual === "meteor") {
             controller.playLoop("cast", target);
             await wait(reduced ? 80 : 220);
-            const targets = targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target);
+            const targets = targetsIn(stage, sideSelector(source, false), target);
             showEffects(stage, targets, "effect-meteor");
+            // Mantém o cast até os meteoros atingirem, para o dano não aparecer antes do impacto.
+            await wait(reduced ? 120 : Math.round(EFFECT_METRICS["effect-meteor"].duration * .6));
             controller.returnToIdle();
             return true;
         }
         if (visual === "heal" || (hero.id === "curandeiro" && targetIsAlly)) {
             await controller.playOnce("cast", target);
             const recipients = normalizedActionName(actionName).includes("grupo")
-                ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", target)
+                ? targetsIn(stage, sideSelector(source, true), target)
                 : (target ? [target] : [source]);
             showEffects(stage, recipients, "effect-heal");
             return true;
@@ -5536,11 +5743,11 @@ const EFFECT_METRICS = {
             await controller.playOnce("cast", target || source);
             if (visual === "battlecry") {
                 placeEffect(stage, source, "effect-battlecry");
-                showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-impact");
+                showEffects(stage, targetsIn(stage, sideSelector(source, false), target), "effect-impact");
             }
             else {
                 const recipients = normalizedActionName(actionName).includes("aura protetora")
-                    ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", source)
+                    ? targetsIn(stage, sideSelector(source, true), source)
                     : [source];
                 showEffects(stage, recipients, "effect-ward");
             }
@@ -5549,7 +5756,8 @@ const EFFECT_METRICS = {
         if (visual === "spin") {
             await controller.playOnce("attack", target);
             placeEffect(stage, source, "effect-spin");
-            showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-slash");
+            showEffects(stage, targetsIn(stage, sideSelector(source, false), target), "effect-slash");
+            await wait(reduced ? 100 : Math.round(EFFECT_METRICS["effect-slash"].duration * .6));
             return true;
         }
         const movementDuration = reduced ? 350 : 880;
@@ -5559,9 +5767,11 @@ const EFFECT_METRICS = {
         await Promise.all([controller.playOnce("attack", target), movement, impact]);
         return true;
     }
-    async function playEnemy(source, target, enemy) {
+    async function playEnemy(source, target, enemy, areaTargets) {
         if (!source || !target)
             return false;
+        // Golpes em área (Sopro Flamejante, Pancada Sísmica) marcam todos os alvos atingidos.
+        const extraTargets = (areaTargets || []).filter(function (node) { return node !== target; });
         const controller = controllerFor(source, enemy);
         const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         const stage = getStage(source, target);
@@ -5569,11 +5779,15 @@ const EFFECT_METRICS = {
             await controller.playOnce("attack", target);
             await wait(reduced ? 90 : 180);
             await animateProjectile(stage, source, target, enemy.id === "eldrath" ? "effect-fireball" : "effect-poison-projectile", enemy.id === "eldrath" ? "effect-impact" : "effect-poison");
+            showEffects(stage, extraTargets, enemy.id === "eldrath" ? "effect-impact" : "effect-poison");
             return true;
         }
         const movementDuration = reduced ? 300 : 620;
         const movement = dash(source, target, movementDuration);
-        const impact = wait(movementDuration * .58).then(function () { placeEffect(stage, target, "effect-impact"); });
+        const impact = wait(movementDuration * .58).then(function () {
+            placeEffect(stage, target, "effect-impact");
+            showEffects(stage, extraTargets, "effect-impact");
+        });
         await Promise.all([controller.playOnce("attack", target), movement, impact]);
         return true;
     }
@@ -5640,7 +5854,8 @@ const trilhas_js_1 = require("./trilhas.js");
         battleCommand: "attack",
         profileId: null,
         campaignId: null,
-        resumeCampaign: false
+        resumeCampaign: false,
+        outcomeHidden: false
     };
     function esc(value) {
         return String(value == null ? "" : value)
@@ -5835,7 +6050,9 @@ const trilhas_js_1 = require("./trilhas.js");
     function renderCampaignCard(campaign) {
         const mode = campaign.mode ? DATA.modes[campaign.mode].name : "Nova campanha";
         const stage = campaign.mode === "masmorra" ? "Estágio " + campaign.currentStage + "/" + campaign.totalStages : (campaign.mode ? "Encontro" : "Ainda não iniciada");
-        const status = campaign.status === "completed" ? "Concluída" : campaign.status === "in-progress" ? "Em andamento" : "Nova";
+        const outcomeLabel = campaign.outcome === "victory" ? "Vitória" : campaign.outcome === "defeat" ? "Derrota" : campaign.outcome === "draw" ? "Empate" : "Concluída";
+        const reward = campaign.status === "completed" && typeof campaign.rewardXp === "number" && campaign.mode !== "duelo" ? " · +" + campaign.rewardXp + " XP por herói" : "";
+        const status = campaign.status === "completed" ? outcomeLabel + reward : campaign.status === "in-progress" ? "Em andamento" : "Nova";
         const action = campaign.status === "completed" ? "<span class='flow-save-completed'>CONCLUÍDA</span>" :
             "<button type='button' class='flow-btn gold' data-action='continue-campaign' data-id='" + esc(campaign.id) + "'>" + (campaign.mode ? "CONTINUAR" : "PREPARAR") + "</button>";
         return "<article class='flow-save-campaign'><div class='flow-save-campaign-copy'><h3>" + esc(mode) + "</h3><p>" + esc(stage) + " · " + status + "</p><p>Salvo em " + esc(formatSaveDate(campaign.updatedAt)) + "</p>" +
@@ -5898,7 +6115,7 @@ const trilhas_js_1 = require("./trilhas.js");
         const selected = state.mapId ? DATA.maps[state.mapId] : null;
         return header("SELEÇÃO DO MAPA", "ETAPA 2 · " + mode.name.toUpperCase()) +
             "<div class='flow-body flow-body-maps flow-body-maps-" + esc(mode.id) + "'><div class='flow-wrap flow-wrap-maps'><h2 class='flow-page-title'>" + esc(mode.id === "masmorra" ? "ESCOLHA UMA MASMORRA" : "CENÁRIO DO MODO") + "</h2>" +
-            "<p class='flow-lead'>" + esc(mode.id === "masmorra" ? "A Cripta Sombria está disponível. O segundo espaço fica reservado para uma região futura." : "Este modo usa o cenário original indicado abaixo.") + "</p>" +
+            "<p class='flow-lead'>" + esc(mode.id === "masmorra" ? "Enfrente os três estágios da Cripta Sombria até o Guardião Caído." : "Este modo usa o cenário original indicado abaixo.") + "</p>" +
             "<div class='flow-map-grid'>" + cards + "</div><div class='flow-action-row'><span class='flow-hint'>" + esc(selected ? "Mapa selecionado: " + selected.name : "Selecione um mapa para continuar.") + "</span>" +
             "<button type='button' class='flow-btn gold' data-action='continue-maps' " + (selected && selected.available ? "" : "disabled") + ">CONTINUAR</button></div></div></div>";
     }
@@ -6104,6 +6321,86 @@ const trilhas_js_1 = require("./trilhas.js");
             "<span class='flow-party-health-bar' role='progressbar' aria-label='Vida de " + esc(unit.nome) + "' aria-valuemin='0' aria-valuemax='" + unit.vidaMaxima + "' aria-valuenow='" + unit.vida + "'><i style='width:" + hp + "%'></i></span>" +
             "<div class='flow-party-statuses'>" + effects + "</div><span class='flow-party-mana'>MP — · pendente</span></div></article>";
     }
+    function outcomeKind(engineState) {
+        if (engineState.resultado) {
+            if (engineState.resultado.ladoVencedor === 0)
+                return "victory";
+            return engineState.resultado.ladoVencedor === null ? "draw" : "defeat";
+        }
+        return engineState.estagioPendente ? "stage" : null;
+    }
+    function heroProgressMarkup(progress, xpPerHero) {
+        if (!progress.length)
+            return "";
+        return "<ul class='flow-outcome-heroes'>" + progress.map(function (item) {
+            const hero = DATA.characters.find(function (entry) { return normalizeName(entry.name) === normalizeName(item.classe); });
+            const leveledUp = item.nivel > item.nivelAnterior;
+            const nextLevel = item.xpProximoNivel === null ? "NÍVEL MÁXIMO" : "PRÓXIMO NÍVEL: " + item.xp + "/" + item.xpProximoNivel + " XP";
+            return "<li class='flow-outcome-hero" + (leveledUp ? " leveled" : "") + "'>" +
+                "<div class='flow-outcome-portrait'>" + (hero ? heroSprite(hero, "") : "") + "</div>" +
+                "<div class='flow-outcome-hero-copy'><strong>" + esc(item.nome) + "</strong>" +
+                "<span class='flow-outcome-xp-gain'>+" + xpPerHero + " XP</span>" +
+                "<span>NV " + item.nivelAnterior + (leveledUp ? " → " + item.nivel : "") + " · " + esc(nextLevel) + "</span>" +
+                (leveledUp ? "<em>SUBIU DE NÍVEL!</em>" : "") + "</div></li>";
+        }).join("") + "</ul>";
+    }
+    function renderOutcome(engineState, mode) {
+        const kind = outcomeKind(engineState);
+        if (!kind || state.outcomeHidden)
+            return "";
+        const runtime = window.EldrathGameRuntime;
+        const stageInfo = engineState.estagio;
+        const pending = engineState.estagioPendente;
+        const result = engineState.resultado;
+        const titles = { victory: "VITÓRIA", defeat: "DERROTA", draw: "EMPATE", stage: "ESTÁGIO CONCLUÍDO" };
+        let subtitle = mode.name.toUpperCase();
+        if (pending)
+            subtitle += " · ESTÁGIO 1-" + pending.estagioConcluido + " DE " + (stageInfo ? stageInfo.total : 3);
+        else if (stageInfo)
+            subtitle += " · ESTÁGIO 1-" + stageInfo.atual + " DE " + stageInfo.total;
+        subtitle += " · RODADA " + engineState.rodada;
+        const motivo = pending ? pending.motivo : (result ? result.motivo : "");
+        let reward = "";
+        let actions = "";
+        if (kind === "stage" && pending) {
+            reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>XP DO ESTÁGIO</span><strong>+" + pending.xpDoEstagio + " XP</strong>" +
+                "<span class='flow-outcome-xp-note'>XP acumulado na Masmorra: " + pending.xpAcumulado + " por herói. Ele é creditado aos heróis quando a Masmorra termina.</span></div>" +
+                "<p class='flow-outcome-note'>Antes do estágio 1-" + pending.proximoEstagio + ", sobreviventes recuperam 15% da vida máxima e heróis derrotados voltam com 25%.</p>";
+            actions = "<button type='button' class='flow-btn gold' data-action='outcome-advance-stage'>AVANÇAR PARA O ESTÁGIO 1-" + pending.proximoEstagio + "</button>" +
+                "<button type='button' class='flow-btn secondary' data-action='back-menu'>SALVAR E SAIR</button>";
+        }
+        else if (result) {
+            const xp = result.xpPorHeroi;
+            const progress = xp > 0 && runtime ? runtime.getHeroProgress(xp) : [];
+            if (mode.id === "duelo") {
+                reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>XP RECEBIDO</span><strong>0 XP</strong><span class='flow-outcome-xp-note'>O Duelo não concede XP.</span></div>";
+            }
+            else if (xp > 0) {
+                const label = kind === "victory" ? "XP RECEBIDO POR HERÓI" : "XP DOS ESTÁGIOS VENCIDOS";
+                const note = kind === "victory" ? "Creditado uma única vez e salvo nesta campanha." :
+                    "Pela regra da Masmorra, o XP dos estágios vencidos é creditado mesmo com a derrota.";
+                reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>" + label + "</span><strong>+" + xp + " XP</strong><span class='flow-outcome-xp-note'>" + note + "</span></div>" +
+                    heroProgressMarkup(progress, xp);
+            }
+            else {
+                reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>XP RECEBIDO</span><strong>0 XP</strong><span class='flow-outcome-xp-note'>" +
+                    (kind === "victory" ? "Este resultado não concede XP." : "Nenhum XP é concedido nesta derrota.") + "</span></div>";
+            }
+            const retryLabel = kind === "victory" ? "JOGAR NOVAMENTE" : "TENTAR NOVAMENTE";
+            actions = "<button type='button' class='flow-btn gold' data-action='outcome-retry'>" + retryLabel + "</button>" +
+                "<button type='button' class='flow-btn secondary' data-action='outcome-change-team'>ALTERAR EQUIPE</button>" +
+                "<button type='button' class='flow-btn secondary' data-action='back-menu'>CAMPANHAS</button>";
+            actions += "<p class='flow-outcome-note'>Esta campanha fica registrada como concluída. Jogar de novo cria uma nova campanha no mesmo perfil.</p>";
+        }
+        return "<div class='flow-outcome-backdrop' data-outcome='" + kind + "'>" +
+            "<section class='flow-outcome flow-panel' role='dialog' aria-modal='false' aria-labelledby='flow-outcome-title'>" +
+            "<header class='flow-outcome-head'><span class='flow-outcome-kicker'>" + esc(subtitle) + "</span>" +
+            "<h2 id='flow-outcome-title'>" + titles[kind] + "</h2>" +
+            (motivo ? "<p>" + esc(motivo) + "</p>" : "") + "</header>" +
+            reward + "<div class='flow-outcome-actions'>" + actions + "</div>" +
+            "<button type='button' class='flow-outcome-dismiss' data-action='outcome-toggle'>VER ARENA E REGISTRO</button>" +
+            "</section></div>";
+    }
     function renderBattle() {
         const mode = currentMode();
         const map = currentMap();
@@ -6113,7 +6410,7 @@ const trilhas_js_1 = require("./trilhas.js");
         const stageText = engineState && engineState.estagio ? " · ESTÁGIO " + engineState.estagio.atual + "/" + engineState.estagio.total : "";
         const activeUnit = engineState ? engineState.equipes.flatMap(function (team) { return team.membros; }).find(function (unit) { return unit.ehDaVez; }) : null;
         const statusText = state.battleError ? "ERRO: " + state.battleError : (!engineState ? "Iniciando o motor de combate…" :
-            (engineState.resultado ? engineState.resultado.motivo : (state.battleBusy ? "Resolvendo a ação…" :
+            (engineState.resultado ? engineState.resultado.motivo : engineState.estagioPendente ? engineState.estagioPendente.motivo : (state.battleBusy ? "Resolvendo a ação…" :
                 (!engineState.aguardandoJogador ? "A máquina está executando seus turnos…" : "Sua vez: " + (activeUnit ? activeUnit.nome : "escolha uma ação.")))));
         const unitMarkup = engineState ? engineState.equipes.map(function (team, teamIndex) {
             return team.membros.map(function (unit, index) { return battleUnitMarkup(unit, teamIndex, index, team.membros.length); }).join("");
@@ -6122,7 +6419,10 @@ const trilhas_js_1 = require("./trilhas.js");
         const visibleActions = actions.filter(function (action) {
             return state.battleCommand === "attack" ? normalizeName(action.nome) === "ataque basico" : normalizeName(action.nome) !== "ataque basico";
         });
-        const actionPanel = engineState && engineState.resultado ? "<div class='flow-result'><h3>" + esc(engineState.resultado.vencedor || "Empate") + "</h3><p>" + esc(engineState.resultado.motivo) + "</p></div>" :
+        const outcomeOpen = engineState ? outcomeKind(engineState) : null;
+        const actionPanel = engineState && outcomeOpen ? "<div class='flow-result'><h3>" + esc(engineState.resultado ? (engineState.resultado.vencedor || "Empate") : "Estágio concluído") + "</h3><p>" +
+            esc(engineState.resultado ? engineState.resultado.motivo : engineState.estagioPendente ? engineState.estagioPendente.motivo : "") + "</p>" +
+            "<button type='button' class='flow-small-btn' data-action='outcome-toggle'>VER RESULTADO</button></div>" :
             (visibleActions.length ? "<div class='flow-action-list'>" + visibleActions.map(battleActionMarkup).join("") + "</div>" :
                 "<p class='flow-detail-copy'>" + esc(actions.length ? "Esta classe não possui outras ações liberadas." : statusText) + "</p>");
         const recentEvents = window.EldrathGameRuntime ? window.EldrathGameRuntime.getEvents().slice(-8).reverse() : [];
@@ -6134,7 +6434,7 @@ const trilhas_js_1 = require("./trilhas.js");
         const partyColumns = Math.max(1, party.length);
         const errorNotice = state.saveError ? "<div class='flow-battle-inline-notice' role='status'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "";
         const warningMarkup = engineState && engineState.avisos.length ? "<div class='flow-battle-warnings-inline'><strong>AVISOS</strong>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "";
-        const battleStatus = "<div class='flow-battle-status' aria-live='polite'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
+        const battleStatus = "<div class='flow-battle-status' aria-live='polite'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && (engineState.resultado || engineState.estagioPendente) ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
             "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span></div>" +
             "<button type='button' class='flow-small-btn secondary flow-battle-menu' data-action='back-menu'>MENU</button>";
         return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—"), battleStatus) +
@@ -6147,7 +6447,7 @@ const trilhas_js_1 = require("./trilhas.js");
             "<section class='flow-hud-skills'>" + errorNotice + "<h2 class='flow-section-title'>" + (state.battleCommand === "attack" ? "ATAQUE" : "AÇÕES E HABILIDADES") + "</h2>" + actionPanel + "</section>" +
             "<section class='flow-hud-log'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2><div class='flow-log-scroll'>" + warningMarkup + eventLog + "</div></section></div>" +
             "<div class='flow-party-strip' style='--party-columns:" + partyColumns + "' aria-label='Personagens participantes'>" + partyMarkup + "</div></section>" +
-            "</div></div></main>";
+            "</div></div>" + (engineState ? renderOutcome(engineState, mode) : "") + "</main>";
     }
     function hydrateSprites(root) {
         root.querySelectorAll("[data-hero-sprite]").forEach(function (node) {
@@ -6356,6 +6656,7 @@ const trilhas_js_1 = require("./trilhas.js");
         state.battleError = "";
         state.saveError = "";
         state.battleCommand = "attack";
+        state.outcomeHidden = false;
         render();
         const config = { ...buildBattleConfig(), resume: state.resumeCampaign };
         window.dispatchEvent(new CustomEvent("eldrath:battle:requested", { detail: config }));
@@ -6548,7 +6849,7 @@ const trilhas_js_1 = require("./trilhas.js");
         });
         await Promise.all(tasks);
     }
-    async function animateBattleActor(actorId, targetId, actionName) {
+    async function animateBattleActor(actorId, targetId, actionName, targetIds) {
         const battleState = state.battleState;
         if (!battleState || !actorId)
             return;
@@ -6570,12 +6871,20 @@ const trilhas_js_1 = require("./trilhas.js");
         const targetUnit = target && nodes.find(function (node) { return node.getAttribute("data-battle-unit") === target.id; });
         const source = sourceUnit && sourceUnit.querySelector(".hero-sprite, .enemy-sprite");
         const targetSprite = targetUnit && targetUnit.querySelector(".hero-sprite, .enemy-sprite");
+        const areaSprites = (targetIds || []).flatMap(function (id) {
+            const node = nodes.find(function (item) { return item.getAttribute("data-battle-unit") === id; });
+            const sprite = node && node.querySelector(".hero-sprite, .enemy-sprite");
+            return sprite ? [sprite] : [];
+        });
         const enemy = DATA.enemies.find(function (item) {
             return normalizeName(item.name) === normalizeName(actor.tipo) || normalizeName(item.name) === normalizeName(actor.nome) ||
                 (normalizeName(actor.tipo) === "chefe da raid" && item.id === "eldrath");
         });
         if (source && targetSprite && enemy)
-            await window.EldrathCombatAnimations.playEnemy(source, targetSprite, enemy);
+            await window.EldrathCombatAnimations.playEnemy(source, targetSprite, enemy, areaSprites.length > 1 ? areaSprites : undefined);
+    }
+    function battleIsPaused(battleState) {
+        return !battleState || battleState.aguardandoJogador || !!battleState.resultado || !!battleState.estagioPendente;
     }
     async function advanceMachineTurns() {
         const runtime = window.EldrathGameRuntime;
@@ -6584,19 +6893,21 @@ const trilhas_js_1 = require("./trilhas.js");
         state.battleBusy = true;
         render();
         try {
-            while (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
+            while (!battleIsPaused(state.battleState)) {
                 const actor = currentActor();
                 const fallbackTarget = defaultOpponent(actor);
                 const actorId = actor && actor.unit.id;
                 const before = state.battleState;
                 state.battleState = runtime.advanceAI();
+                const performed = state.battleState.ultimaAcao && state.battleState.ultimaAcao.atorId === actorId ? state.battleState.ultimaAcao : null;
                 const changes = changedCombatants(before, state.battleState);
                 const hitTarget = changes.find(function (unit) { return unit.id !== actorId; });
-                const updatedActor = state.battleState.equipes.flatMap(function (team) { return team.membros; })
-                    .find(function (unit) { return unit.id === actorId; });
-                if (actorId && updatedActor && updatedActor.estaVivo) {
-                    await animateBattleActor(actorId, (hitTarget && hitTarget.id) || (fallbackTarget && fallbackTarget.id) || null);
-                }
+                const targetIds = performed && performed.alvosIds.length ? performed.alvosIds :
+                    [(hitTarget && hitTarget.id) || (fallbackTarget && fallbackTarget.id) || ""].filter(Boolean);
+                // A ação já foi resolvida pelo motor; a arena ainda mostra o estado anterior,
+                // então a animação toca antes do dano e das barras de vida serem atualizados.
+                if (actorId)
+                    await animateBattleActor(actorId, targetIds[0] || null, performed ? performed.habilidadeNome : undefined, targetIds);
                 await animateCombatChanges(before, state.battleState);
                 render();
                 await new Promise(function (resolve) { window.setTimeout(resolve, 230); });
@@ -6606,6 +6917,43 @@ const trilhas_js_1 = require("./trilhas.js");
             state.battleError = error instanceof Error ? error.message : String(error);
         }
         state.battleBusy = false;
+        render();
+    }
+    async function advanceStage() {
+        const runtime = window.EldrathGameRuntime;
+        if (!runtime || state.battleBusy || !state.battleState || !state.battleState.estagioPendente)
+            return;
+        try {
+            state.battleError = "";
+            state.outcomeHidden = false;
+            state.battleState = runtime.advanceStage();
+        }
+        catch (error) {
+            state.battleError = error instanceof Error ? error.message : String(error);
+        }
+        render();
+        if (state.battleState && !battleIsPaused(state.battleState))
+            await advanceMachineTurns();
+    }
+    function restartWithNewCampaign(startNow) {
+        if (!state.profileId || state.battleBusy)
+            return;
+        try {
+            const campaign = window.EldrathGameRuntime.createCampaign(state.profileId);
+            state.campaignId = campaign.id;
+            state.resumeCampaign = false;
+            state.message = "";
+            state.outcomeHidden = false;
+            state.battleState = null;
+            if (startNow && isTeamValid() && currentMap()) {
+                beginBattle();
+                return;
+            }
+            state.screen = "characters";
+        }
+        catch (error) {
+            state.battleError = error instanceof Error ? error.message : String(error);
+        }
         render();
     }
     async function executeBattleAction(skillName) {
@@ -6629,7 +6977,7 @@ const trilhas_js_1 = require("./trilhas.js");
             state.battleState = runtime.execute(skillName, targetId);
             await animateCombatChanges(before, state.battleState);
             render();
-            if (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
+            if (!battleIsPaused(state.battleState)) {
                 await advanceMachineTurns();
                 return;
             }
@@ -6683,6 +7031,23 @@ const trilhas_js_1 = require("./trilhas.js");
         if (action === "back-preparation") {
             state.screen = "preparation";
             render();
+            return;
+        }
+        if (action === "outcome-toggle") {
+            state.outcomeHidden = !state.outcomeHidden;
+            render();
+            return;
+        }
+        if (action === "outcome-advance-stage") {
+            void advanceStage();
+            return;
+        }
+        if (action === "outcome-retry") {
+            restartWithNewCampaign(true);
+            return;
+        }
+        if (action === "outcome-change-team") {
+            restartWithNewCampaign(false);
             return;
         }
         if (action === "battle-command" && (id === "attack" || id === "actions")) {
@@ -6810,7 +7175,7 @@ const trilhas_js_1 = require("./trilhas.js");
         state.battleState = battleState;
         state.battleError = "";
         render();
-        if (!battleState.aguardandoJogador && !battleState.resultado)
+        if (!battleIsPaused(battleState))
             void advanceMachineTurns();
     });
     window.addEventListener("eldrath:battle:error", function (event) {
@@ -6869,7 +7234,7 @@ require("./navigation.js");
     const key = from ? resolveModule(from, id) : id;
     if (cache[key]) return cache[key].exports;
     const factory = factories[key];
-    if (!factory) throw new Error("Módulo TypeScript compilado não encontrado: " + key);
+    if (!factory) throw new Error("MÃ³dulo TypeScript compilado nÃ£o encontrado: " + key);
     const module = { exports: {} };
     cache[key] = module;
     factory(module, module.exports, function (request) { return load(request, key); });

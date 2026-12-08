@@ -8,7 +8,7 @@ export interface EldrathCombatAnimationAPI {
   attachEnemy(node:HTMLElement, enemy:EnemyData, defeated?:boolean):void;
   release(root:HTMLElement):void;
   play(heroId:CharacterId, source:HTMLElement, target:HTMLElement | null, actionName?:string):Promise<boolean>;
-  playEnemy(source:HTMLElement, target:HTMLElement, enemy:EnemyData):Promise<boolean>;
+  playEnemy(source:HTMLElement, target:HTMLElement, enemy:EnemyData, areaTargets?:HTMLElement[]):Promise<boolean>;
   playHit(node:HTMLElement):Promise<void>;
   playDeath(node:HTMLElement):Promise<void>;
   createSprite(hero:CharacterData, className?:string):HTMLDivElement;
@@ -79,6 +79,15 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
     return new Promise<void>(function (resolve) { window.setTimeout(resolve, milliseconds); });
   }
 
+  // Resolve quando a animação termina ou, no máximo, após o limite: o combate nunca fica
+  // preso esperando um evento que o navegador suspendeu (aba em segundo plano).
+  function settleWithin(promise:Promise<unknown>, limit:number):Promise<void> {
+    return new Promise<void>(function (resolve) {
+      const timer = window.setTimeout(resolve, limit);
+      promise.catch(function () {}).then(function () { window.clearTimeout(timer); resolve(); });
+    });
+  }
+
   function normalizedActionName(actionName:string):string {
     return actionName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   }
@@ -107,6 +116,15 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
         visual === "stun" || visual === "holy" || visual === "ward" || visual === "battlecry" ||
         visual === "spin" || visual === "meteor" || visual === "heal") return "effect-" + visual;
     return "effect-slash";
+  }
+
+  // Sprites vivos do mesmo lado (aliados) ou do lado oposto (inimigos) de quem age.
+  // Usa o lado da unidade, não o tipo do sprite: no Duelo o adversário também é um herói.
+  function sideSelector(source:Element, allies:boolean):string {
+    const unit = source.closest(".flow-battle-unit");
+    const side = unit instanceof HTMLElement && unit.dataset.side === "enemy" ? "enemy" : "hero";
+    const wanted = allies ? side : (side === "hero" ? "enemy" : "hero");
+    return ".flow-battle-unit." + wanted + ":not(.is-defeated) :is(.hero-sprite, .enemy-sprite)";
   }
 
   function targetsIn(stage:HTMLElement | null, selector:string, fallback:Element | null):Element[] {
@@ -159,13 +177,15 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
     const maxY = stageRect.bottom - safeInset - sourceRect.bottom;
     const offsetX = maxX < minX ? 0 : Math.min(maxX, Math.max(minX, requestedX));
     const offsetY = maxY < minY ? 0 : Math.min(maxY, Math.max(minY, requestedY));
-    const offset = "translate(" + offsetX + "px, " + offsetY + "px)";
+    // Um sprite espelhado por `scale: -1 1` inverte o eixo X do `transform` animado.
+    const mirrored = /^-/.test(source.style.scale || "");
+    const offset = "translate(" + (mirrored ? -offsetX : offsetX) + "px, " + offsetY + "px)";
     const movement = source.animate([
       { transform: "translate(0, 0)" },
       { transform: offset, offset: .58 },
       { transform: "translate(0, 0)" },
     ], { duration: duration, easing: "cubic-bezier(.2,.72,.22,1)" });
-    return movement.finished.catch(function () {}).then(function () {});
+    return settleWithin(movement.finished, duration + 300).then(function () { movement.cancel(); });
   }
 
   function animateProjectile(stage:HTMLElement | null, source:HTMLElement, target:HTMLElement, projectileClass = "effect-fireball", impactClass = "effect-impact"):Promise<void> {
@@ -174,7 +194,8 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
       const stageRect = stage.getBoundingClientRect();
       const fromRect = source.getBoundingClientRect();
       const toRect = target.getBoundingClientRect();
-      const fromX = fromRect.left - stageRect.left + fromRect.width * .68;
+      const mouth = /^-/.test(source.style.scale || "") ? .32 : .68;
+      const fromX = fromRect.left - stageRect.left + fromRect.width * mouth;
       const fromY = fromRect.top - stageRect.top + fromRect.height * .36;
       const toX = toRect.left - stageRect.left + toRect.width * .47;
       const toY = toRect.top - stageRect.top + toRect.height * .43;
@@ -185,7 +206,10 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
       fireball.style.left = (fromX - projectileSize / 2) + "px";
       fireball.style.top = (fromY - projectileSize / 2) + "px";
       stage.appendChild(fireball);
+      let settled = false;
       const finish = function () {
+        if (settled) return;
+        settled = true;
         fireball.remove();
         placeEffect(stage, target, impactClass);
         resolve();
@@ -199,7 +223,8 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
         { transform: "translate(" + (toX - fromX) + "px, " + (toY - fromY) + "px) scale(1.2)" },
       ], { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 350 : 760, easing: "linear", fill: "forwards" });
       movement.onfinish = finish;
-      movement.oncancel = function () { fireball.remove(); resolve(); };
+      movement.oncancel = function () { if (settled) return; settled = true; fireball.remove(); resolve(); };
+      window.setTimeout(finish, 760 + 300);
     });
   }
 
@@ -230,8 +255,10 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
     if (visual === "meteor") {
       controller.playLoop("cast", target);
       await wait(reduced ? 80 : 220);
-      const targets = targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target);
+      const targets = targetsIn(stage, sideSelector(source, false), target);
       showEffects(stage, targets, "effect-meteor");
+      // Mantém o cast até os meteoros atingirem, para o dano não aparecer antes do impacto.
+      await wait(reduced ? 120 : Math.round(EFFECT_METRICS["effect-meteor"].duration * .6));
       controller.returnToIdle();
       return true;
     }
@@ -239,7 +266,7 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
     if (visual === "heal" || (hero.id === "curandeiro" && targetIsAlly)) {
       await controller.playOnce("cast", target);
       const recipients = normalizedActionName(actionName).includes("grupo")
-        ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", target)
+        ? targetsIn(stage, sideSelector(source, true), target)
         : (target ? [target] : [source]);
       showEffects(stage, recipients, "effect-heal");
       return true;
@@ -249,10 +276,10 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
       await controller.playOnce("cast", target || source);
       if (visual === "battlecry") {
         placeEffect(stage, source, "effect-battlecry");
-        showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-impact");
+        showEffects(stage, targetsIn(stage, sideSelector(source, false), target), "effect-impact");
       } else {
         const recipients = normalizedActionName(actionName).includes("aura protetora")
-          ? targetsIn(stage, ".flow-battle-unit.hero .hero-sprite", source)
+          ? targetsIn(stage, sideSelector(source, true), source)
           : [source];
         showEffects(stage, recipients, "effect-ward");
       }
@@ -262,7 +289,8 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
     if (visual === "spin") {
       await controller.playOnce("attack", target);
       placeEffect(stage, source, "effect-spin");
-      showEffects(stage, targetsIn(stage, ".flow-battle-unit.enemy .enemy-sprite", target), "effect-slash");
+      showEffects(stage, targetsIn(stage, sideSelector(source, false), target), "effect-slash");
+      await wait(reduced ? 100 : Math.round(EFFECT_METRICS["effect-slash"].duration * .6));
       return true;
     }
 
@@ -274,8 +302,10 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
     return true;
   }
 
-  async function playEnemy(source:HTMLElement, target:HTMLElement, enemy:EnemyData):Promise<boolean> {
+  async function playEnemy(source:HTMLElement, target:HTMLElement, enemy:EnemyData, areaTargets?:HTMLElement[]):Promise<boolean> {
     if (!source || !target) return false;
+    // Golpes em área (Sopro Flamejante, Pancada Sísmica) marcam todos os alvos atingidos.
+    const extraTargets = (areaTargets || []).filter(function (node) { return node !== target; });
     const controller = controllerFor(source, enemy);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const stage = getStage(source, target);
@@ -284,11 +314,15 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
       await wait(reduced ? 90 : 180);
       await animateProjectile(stage, source, target, enemy.id === "eldrath" ? "effect-fireball" : "effect-poison-projectile",
         enemy.id === "eldrath" ? "effect-impact" : "effect-poison");
+      showEffects(stage, extraTargets, enemy.id === "eldrath" ? "effect-impact" : "effect-poison");
       return true;
     }
     const movementDuration = reduced ? 300 : 620;
     const movement = dash(source, target, movementDuration);
-    const impact = wait(movementDuration * .58).then(function () { placeEffect(stage, target, "effect-impact"); });
+    const impact = wait(movementDuration * .58).then(function () {
+      placeEffect(stage, target, "effect-impact");
+      showEffects(stage, extraTargets, "effect-impact");
+    });
     await Promise.all([controller.playOnce("attack", target), movement, impact]);
     return true;
   }

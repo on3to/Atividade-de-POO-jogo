@@ -29,6 +29,8 @@ export class AnimationController {
   private disposed = false;
   private complete: (() => void) | null = null;
   private visualAnimation:Animation | null = null;
+  // Garante o fim de um clipe único mesmo se requestAnimationFrame for suspenso (aba em segundo plano).
+  private safetyTimer = 0;
   private readonly reducedMotion:boolean;
 
   constructor(sprite:HTMLElement, profile:AnimationProfile) {
@@ -44,6 +46,7 @@ export class AnimationController {
     void this.sheet.preload().catch(function () {
       sprite.dataset.animationLoadError = "true";
     });
+    this.faceTowardOpponents();
     this.playLoop("idle");
   }
 
@@ -98,6 +101,8 @@ export class AnimationController {
     if (this.disposed) return;
     this.dead = true;
     this.cancelCurrentClip();
+    const death = this.profile.death;
+    if (death && death.frames.length) this.sheet.setFrame(this.sprite, death.frames[death.frames.length - 1]);
     this.sprite.dataset.animationState = "death";
     this.sprite.classList.add("animation-dead");
     activeControllers.delete(this);
@@ -155,12 +160,26 @@ export class AnimationController {
     }
   }
 
+  // Folhas não direcionais (ex.: Eldrath) só têm poses olhando para um lado: espelha a arte
+  // pela propriedade `scale`, sem tocar em `transform`, que as investidas e o tremor usam.
+  private setFacingLeft(left:boolean):void {
+    if (this.profile.artFaces !== "right") return;
+    this.sprite.style.scale = left ? "-1 1" : "";
+  }
+
+  private faceTowardOpponents():void {
+    if (this.profile.artFaces !== "right") return;
+    const unit = this.sprite.closest(".flow-battle-unit, .demo-unit");
+    this.setFacingLeft(unit instanceof HTMLElement && (unit.dataset.side === "enemy" || unit.classList.contains("enemy")));
+  }
+
   private directionToward(target:Element | null):number {
     if (!target || target === this.sprite) return this.direction;
     const sourceRect = this.sprite.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
     const dx = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
     const dy = targetRect.top + targetRect.height / 2 - sourceRect.top - sourceRect.height / 2;
+    if (Math.abs(dx) > 1) this.setFacingLeft(dx < 0);
     // As folhas usam down, down-left, left, up-left, up, up-right, right, down-right.
     const direction = Math.round(Math.atan2(dx, dy) / (Math.PI / 4));
     return (8 - direction) % 8;
@@ -177,6 +196,14 @@ export class AnimationController {
     this.sprite.dataset.animationState = state;
     this.sheet.setFrame(this.sprite, clip.frames[0]);
     this.sprite.dataset.animationFrame = "0";
+    this.clearSafetyTimer();
+    if (!loops) {
+      const interval = this.reducedMotion ? Math.max(45, clip.frameDuration * 0.7) : clip.frameDuration;
+      this.safetyTimer = window.setTimeout(() => {
+        this.safetyTimer = 0;
+        if (this.clip === clip && !this.disposed) this.finishOneShot();
+      }, clip.frames.length * interval + 400);
+    }
     if (this.reducedMotion && loops) activeControllers.delete(this);
     else {
       activeControllers.add(this);
@@ -184,7 +211,13 @@ export class AnimationController {
     }
   }
 
+  private clearSafetyTimer():void {
+    if (this.safetyTimer) window.clearTimeout(this.safetyTimer);
+    this.safetyTimer = 0;
+  }
+
   private finishOneShot():void {
+    this.clearSafetyTimer();
     this.clip = null;
     const resolve = this.complete;
     this.complete = null;
@@ -193,6 +226,7 @@ export class AnimationController {
   }
 
   private cancelCurrentClip():void {
+    this.clearSafetyTimer();
     this.clip = null;
     if (this.visualAnimation) this.visualAnimation.cancel();
     this.visualAnimation = null;
@@ -212,7 +246,8 @@ export class AnimationController {
     if (this.reducedMotion || typeof this.sprite.animate !== "function") return Promise.resolve();
     const animation = this.sprite.animate(keyframes, { duration: duration, easing: easing, fill: "forwards" });
     this.visualAnimation = animation;
-    return animation.finished.catch(function () {}).then(() => {
+    const limit = new Promise<void>(function (resolve) { window.setTimeout(resolve, duration + 300); });
+    return Promise.race([animation.finished.catch(function () {}), limit]).then(() => {
       if (this.visualAnimation === animation) {
         animation.cancel();
         this.visualAnimation = null;

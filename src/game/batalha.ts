@@ -98,6 +98,15 @@ export interface RegrasDeFimDeLuta {
     resultadoNoLimite(equipeA:Equipe, equipeB:Equipe):ResultadoLuta;
 }
 
+// Última ação executada no motor, usada pela interface para sincronizar animações.
+export interface RegistroDeAcao {
+    atorId:string;
+    habilidadeNome:string;
+    tipoAlvo:Habilidade['tipoAlvo'];
+    alvoId:string | null;
+    alvosIds:string[];
+}
+
 // Controla os turnos de uma luta, passo a passo, como no PDF de ciclo de turno.
 export class MotorDeTurnos implements ContextoDeCombate {
     private readonly _equipeA:Equipe;
@@ -111,6 +120,7 @@ export class MotorDeTurnos implements ContextoDeCombate {
     private _indiceNaFila = -1;
     private _combatenteDaVez:Jogador | null = null;
     private _resultado:ResultadoLuta | null = null;
+    private _ultimaAcao:RegistroDeAcao | null = null;
 
     // Cria o motor de uma luta.
     constructor(
@@ -164,6 +174,11 @@ export class MotorDeTurnos implements ContextoDeCombate {
         return this._resultado;
     }
 
+    // Última ação executada nesta luta.
+    public get ultimaAcao():RegistroDeAcao | null {
+        return this._ultimaAcao ? { ...this._ultimaAcao, alvosIds: [...this._ultimaAcao.alvosIds] } : null;
+    }
+
     // Se o combatente da vez espera uma decisão do jogador.
     public get aguardandoJogador():boolean {
         return this._combatenteDaVez !== null && this.estrategiaDaVez() === null;
@@ -194,9 +209,31 @@ export class MotorDeTurnos implements ContextoDeCombate {
     public executarAcao(acao:Acao):void {
         const ator = this._combatenteDaVez;
         if (!ator || this._resultado) throw new AcaoInvalidaError('a luta já terminou.');
+        const alvosIds = this.capturarAlvosDaAcao(ator, acao);
+        this._ultimaAcao = {
+            atorId: ator.id,
+            habilidadeNome: acao.habilidade.nome,
+            tipoAlvo: acao.habilidade.tipoAlvo,
+            alvoId: acao.alvo?.id ?? null,
+            alvosIds,
+        };
         acao.habilidade.executar(ator, acao.alvo, this);
         this.finalizarTurno(ator);
         this.prepararProximoTurno();
+    }
+
+    private capturarAlvosDaAcao(ator:Jogador, acao:Acao):string[] {
+        switch (acao.habilidade.tipoAlvo) {
+            case 'todosInimigos':
+                return this.inimigosDe(ator).map((inimigo) => inimigo.id);
+            case 'todosAliados':
+                return this.aliadosDe(ator).map((aliado) => aliado.id);
+            case 'proprio':
+                return [ator.id];
+            case 'inimigo':
+            case 'aliado':
+                return acao.alvo ? [acao.alvo.id] : [];
+        }
     }
 
     // Pede à IA a ação do combatente da vez e a executa.
@@ -613,6 +650,8 @@ export abstract class Encontro extends ModoBatalha {
     private readonly _herois:Personagem[];
     private readonly _iaDosHerois:EstrategiaCombate | null;
     private readonly _aoConcluir:AoConcluirEncontro;
+    private _concluido = false;
+    private _xpGanhoConcedido = 0;
 
     // Cria o encontro com os heróis do jogador.
     protected constructor(
@@ -631,6 +670,16 @@ export abstract class Encontro extends ModoBatalha {
     // Heróis do encontro.
     public get herois():readonly Personagem[] {
         return this._herois;
+    }
+
+    // XP por herói creditado ao encerrar o encontro.
+    public get xpGanhoConcedido():number {
+        return this._xpGanhoConcedido;
+    }
+
+    // Se o encontro já entregou a recompensa final.
+    public get recompensaCreditada():boolean {
+        return this._concluido && this._xpGanhoConcedido > 0;
     }
 
     // Regras de composição do modo.
@@ -658,8 +707,11 @@ export abstract class Encontro extends ModoBatalha {
         return { vencedora: inimigos, motivo: 'Derrota: os heróis não venceram dentro do limite de rodadas.' };
     }
 
-    // Encerra a partida e entrega o XP.
+    // Encerra a partida e entrega o XP uma única vez.
     protected concluir(resultado:ResultadoLuta, xpGanho:number):void {
+        if (this._concluido) return;
+        this._concluido = true;
+        this._xpGanhoConcedido = xpGanho;
         this.encerrar(resultado);
         if (xpGanho > 0) this.registro.registrar('aviso', `Cada herói ganhou ${xpGanho} de XP.`);
         this._aoConcluir(xpGanho, this._herois);
@@ -678,6 +730,15 @@ interface Estagio {
     criarInimigos():Inimigo[];
 }
 
+// Resultado intermediário ao concluir um estágio da Masmorra antes de avançar ao próximo.
+export interface ResultadoDeEstagio {
+    estagioConcluido:number;
+    proximoEstagio:number;
+    xpDoEstagio:number;
+    xpAcumulado:number;
+    motivo:string;
+}
+
 // Masmorra: 2 heróis enfrentam 3 estágios seguidos, o último com o chefe.
 export class Masmorra extends Encontro {
     // Inimigos de cada estágio. A CALIBRAR.
@@ -689,6 +750,8 @@ export class Masmorra extends Encontro {
 
     private _indiceDoEstagio:number;
     private _xpAcumulado:number;
+    private readonly _pausarEntreEstagios:boolean;
+    private _estagioPendente:ResultadoDeEstagio | null = null;
 
     // Cria a Masmorra.
     constructor(
@@ -698,6 +761,7 @@ export class Masmorra extends Encontro {
         iaDosHerois:EstrategiaCombate | null = null,
         estagioInicial = 1,
         xpAcumulado = 0,
+        pausarEntreEstagios = false,
     ) {
         super(herois, new CriptaSombria(), registro, aoConcluir, iaDosHerois);
         if (!Number.isInteger(estagioInicial) || estagioInicial < 1 || estagioInicial > Masmorra.ESTAGIOS.length) {
@@ -706,6 +770,7 @@ export class Masmorra extends Encontro {
         if (!Number.isFinite(xpAcumulado) || xpAcumulado < 0) throw new BatalhaInvalidaError('O XP salvo da Masmorra é inválido.');
         this._indiceDoEstagio = estagioInicial - 1;
         this._xpAcumulado = xpAcumulado;
+        this._pausarEntreEstagios = pausarEntreEstagios;
     }
 
     // Nome do modo.
@@ -723,6 +788,27 @@ export class Masmorra extends Encontro {
         return Masmorra.ESTAGIOS.length;
     }
 
+    // XP acumulado até o momento nesta incursão da Masmorra.
+    public get xpAcumulado():number {
+        return this._xpAcumulado;
+    }
+
+    // Resultado do estágio recém-concluído aguardando o jogador avançar.
+    public get estagioPendente():ResultadoDeEstagio | null {
+        return this._estagioPendente ? { ...this._estagioPendente } : null;
+    }
+
+    // Avança ao próximo estágio após a pausa de vitória intermediária.
+    public avancarParaProximoEstagio():void {
+        if (!this._estagioPendente || this.terminou) {
+            throw new AcaoInvalidaError('não há próximo estágio aguardando avanço.');
+        }
+        this._estagioPendente = null;
+        this._indiceDoEstagio += 1;
+        this.recuperarHerois();
+        this.iniciarLuta(...this.montarEstagio());
+    }
+
     // Dois heróis de classes distintas, sem papel ou classe obrigatórios.
     protected get regrasDeComposicao():RegrasDeComposicao {
         return REGRAS_DE_COMPOSICAO.masmorra;
@@ -736,12 +822,26 @@ export class Masmorra extends Encontro {
     // Vitória avança de estágio; derrota ou último estágio encerram e entregam o XP.
     protected override aoTerminarLuta(resultado:ResultadoLuta):void {
         if (!this.heroisVenceram(resultado)) {
+            this._estagioPendente = null;
             this.concluir({ vencedora: resultado.vencedora, motivo: `Derrota na Masmorra: ${resultado.motivo}` }, this._xpAcumulado);
             return;
         }
-        this._xpAcumulado += PROGRESSAO.xpPorEstagioDaMasmorra[this._indiceDoEstagio];
+        const xpDoEstagio = PROGRESSAO.xpPorEstagioDaMasmorra[this._indiceDoEstagio];
+        this._xpAcumulado += xpDoEstagio;
         if (this._indiceDoEstagio === Masmorra.ESTAGIOS.length - 1) {
+            this._estagioPendente = null;
             this.concluir({ vencedora: resultado.vencedora, motivo: 'Masmorra concluída!' }, this._xpAcumulado);
+            return;
+        }
+        if (this._pausarEntreEstagios) {
+            const estagioConcluido = this._indiceDoEstagio + 1;
+            this._estagioPendente = {
+                estagioConcluido,
+                proximoEstagio: estagioConcluido + 1,
+                xpDoEstagio,
+                xpAcumulado: this._xpAcumulado,
+                motivo: `Estágio 1-${estagioConcluido} concluído!`,
+            };
             return;
         }
         this._indiceDoEstagio += 1;

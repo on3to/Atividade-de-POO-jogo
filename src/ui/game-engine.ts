@@ -1,15 +1,21 @@
-import { HABILIDADES, INIMIGOS, PROGRESSAO } from '../game/balanceamento.js';
+import { HABILIDADES, INIMIGOS } from '../game/balanceamento.js';
 import type { ClasseHeroi, DadosHabilidade } from '../game/balanceamento.js';
-import { Jogo, RepositorioEmMemoria, RepositorioLocalStorage } from '../game/jogo.js';
-import type { AcaoParaTela, ClasseParaTela, ContaParaTela, DadosConta, EstadoDaBatalha } from '../game/jogo.js';
+import { Jogo, Progressao, RepositorioEmMemoria, RepositorioLocalStorage } from '../game/jogo.js';
+import type { AcaoParaTela, ClasseParaTela, ContaParaTela, DadosConta, EstadoDaBatalha, PersonagemParaTela } from '../game/jogo.js';
 import type { EventoDeCombate } from '../game/batalha.js';
 import type { CharacterData, CharacterId, EldrathGameDataContract, ModeId, RosterValidation } from '../data/game-data.js';
-import { createSaveArchive, SaveStore, type CampaignSave, type PlayerSaveProfile } from '../game/saves.js';
+import { createSaveArchive, SaveStore, type CampaignOutcome, type CampaignSave, type PlayerSaveProfile } from '../game/saves.js';
 
 export interface BattleRequestConfig {
     mode: ModeId;
     characters: CharacterData[];
     resume?: boolean;
+}
+
+// Progresso de um herói da campanha exibido na tela de resultado.
+export interface HeroProgress extends PersonagemParaTela {
+    // Nível antes do XP desta batalha.
+    nivelAnterior:number;
 }
 
 export interface ActiveCampaign {
@@ -27,6 +33,8 @@ export interface EldrathGameRuntime {
     validateRoster(mode: ModeId | null, characterIds: CharacterId[]): RosterValidation;
     execute(nome: string, alvoId: string | null): EstadoDaBatalha;
     advanceAI(): EstadoDaBatalha;
+    advanceStage(): EstadoDaBatalha;
+    getHeroProgress(xpGanho:number): HeroProgress[];
     start(config: BattleRequestConfig): EstadoDaBatalha;
     synchronizeCatalog(): void;
     savesArePersistent(): boolean;
@@ -106,29 +114,45 @@ function activeCampaignData():{ profile:PlayerSaveProfile; campaign:CampaignSave
     return { profile, campaign };
 }
 
+function desfechoDaBatalha(estado:EstadoDaBatalha):CampaignOutcome | undefined {
+    if (!estado.resultado) return undefined;
+    if (estado.resultado.ladoVencedor === 0) return 'victory';
+    return estado.resultado.ladoVencedor === null ? 'draw' : 'defeat';
+}
+
 function atualizarProgressoDaCampanha(estado:EstadoDaBatalha):EstadoDaBatalha {
     if (!campanhaAtiva) return estado;
     const { profile, campaign } = activeCampaignData();
-    const stage = estado.estagio?.atual ?? 1;
-    let accruedXp = campaign.accruedXp;
-    if (campaign.mode === 'masmorra' && stage > campaign.currentStage) {
-        for (let finishedStage = campaign.currentStage; finishedStage < stage; finishedStage += 1) {
-            accruedXp += PROGRESSAO.xpPorEstagioDaMasmorra[finishedStage - 1] || 0;
-        }
-    }
+    const pendente = estado.estagioPendente;
+    // Com um estágio vencido aguardando avanço, o save já aponta para o próximo estágio:
+    // recarregar a página retoma dali, sem repetir a luta vencida.
+    const stage = pendente ? pendente.proximoEstagio : (estado.estagio?.atual ?? 1);
+    const accruedXp = pendente ? pendente.xpAcumulado : (estado.estagio ? estado.estagio.xpAcumulado : campaign.accruedXp);
+    const outcome = desfechoDaBatalha(estado);
     try {
         saves.updateCampaign(profile.id, campaign.id, {
             currentStage: stage,
             totalStages: estado.estagio?.total ?? campaign.totalStages,
             accruedXp,
             status: estado.resultado ? 'completed' : 'in-progress',
-            result: estado.resultado?.motivo || '',
+            result: estado.resultado?.motivo || (pendente ? pendente.motivo : ''),
+            ...(outcome ? { outcome, rewardXp: estado.resultado?.xpPorHeroi ?? 0 } : {}),
         });
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         window.dispatchEvent(new CustomEvent('eldrath:save:error', { detail: { message } }));
     }
     return estado;
+}
+
+function progressoDosHerois(xpGanho:number):HeroProgress[] {
+    if (!campanhaAtiva) return [];
+    const { campaign } = activeCampaignData();
+    const selecionadas = new Set(campaign.selectedCharacterIds.map((id) => CLASSE_POR_ID[id]));
+    const ganho = Math.max(0, xpGanho);
+    return jogo.abrirConta(campaign.accountId).personagens
+        .filter((personagem) => selecionadas.has(personagem.classe))
+        .map((personagem) => ({ ...personagem, nivelAnterior: Progressao.nivelPorXp(Math.max(0, personagem.xp - ganho)) }));
 }
 
 function createCampaign(profileId:string):CampaignSave {
@@ -236,7 +260,7 @@ function iniciarBatalha(config:BattleRequestConfig):EstadoDaBatalha {
         return atualizarProgressoDaCampanha(jogo.iniciarDuelo(selecionados[0], selecionados[1], 'ia-atenta', 'jogador'));
     }
     if (config.mode === 'raid') return atualizarProgressoDaCampanha(jogo.iniciarRaid(accountId, selecionados.map((item) => item.classe), 'jogador'));
-    if (config.mode === 'masmorra') return atualizarProgressoDaCampanha(jogo.iniciarMasmorra(accountId, selecionados.map((item) => item.classe), 'jogador', stage, accruedXp));
+    if (config.mode === 'masmorra') return atualizarProgressoDaCampanha(jogo.iniciarMasmorra(accountId, selecionados.map((item) => item.classe), 'jogador', stage, accruedXp, true));
     throw new Error('Modo de batalha desconhecido.');
 }
 
@@ -257,6 +281,8 @@ const runtime:EldrathGameRuntime = {
     },
     execute: (nome:string, alvoId:string | null) => atualizarProgressoDaCampanha(jogo.executarAcao(nome, alvoId || null)),
     advanceAI: () => atualizarProgressoDaCampanha(jogo.avancarTurnoIA()),
+    advanceStage: () => atualizarProgressoDaCampanha(jogo.avancarEstagio()),
+    getHeroProgress: progressoDosHerois,
     start: iniciarBatalha,
     synchronizeCatalog: sincronizarCatalogo,
     savesArePersistent: () => saves.persistent,

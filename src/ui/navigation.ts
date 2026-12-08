@@ -1,5 +1,5 @@
 import type { CharacterData, CharacterId, EnemyData, EnemyId, MapData, MapId, ModeData, ModeId, RosterValidation, StageData } from "../data/game-data.js";
-import type { BattleRequestConfig } from "./game-engine.js";
+import type { BattleRequestConfig, HeroProgress } from "./game-engine.js";
 import type { AcaoParaTela, CombatenteParaTela, EfeitoParaTela, EquipeParaTela, EstadoDaBatalha } from "../game/jogo.js";
 import { normalizeNickname, type CampaignSave, type PlayerSaveProfile } from "../game/saves.js";
 import { trilhaSonora, type AreaDoJogo } from "./trilhas.js";
@@ -21,6 +21,8 @@ interface NavigationState {
   profileId: string | null;
   campaignId: string | null;
   resumeCampaign: boolean;
+  // O jogador recolheu a tela de resultado para rever a arena e o registro.
+  outcomeHidden: boolean;
 }
 export interface EldrathNavigationAPI {
   getState(): Pick<NavigationState, "screen" | "modeId" | "mapId" | "selectedHeroIds" | "battleState">;
@@ -56,7 +58,8 @@ export interface EldrathNavigationAPI {
     battleCommand: "attack",
     profileId: null,
     campaignId: null,
-    resumeCampaign: false
+    resumeCampaign: false,
+    outcomeHidden: false
   };
 
   function esc(value:unknown):string {
@@ -261,7 +264,9 @@ export interface EldrathNavigationAPI {
   function renderCampaignCard(campaign:CampaignSave):string {
     const mode = campaign.mode ? DATA.modes[campaign.mode].name : "Nova campanha";
     const stage = campaign.mode === "masmorra" ? "Estágio " + campaign.currentStage + "/" + campaign.totalStages : (campaign.mode ? "Encontro" : "Ainda não iniciada");
-    const status = campaign.status === "completed" ? "Concluída" : campaign.status === "in-progress" ? "Em andamento" : "Nova";
+    const outcomeLabel = campaign.outcome === "victory" ? "Vitória" : campaign.outcome === "defeat" ? "Derrota" : campaign.outcome === "draw" ? "Empate" : "Concluída";
+    const reward = campaign.status === "completed" && typeof campaign.rewardXp === "number" && campaign.mode !== "duelo" ? " · +" + campaign.rewardXp + " XP por herói" : "";
+    const status = campaign.status === "completed" ? outcomeLabel + reward : campaign.status === "in-progress" ? "Em andamento" : "Nova";
     const action = campaign.status === "completed" ? "<span class='flow-save-completed'>CONCLUÍDA</span>" :
       "<button type='button' class='flow-btn gold' data-action='continue-campaign' data-id='" + esc(campaign.id) + "'>" + (campaign.mode ? "CONTINUAR" : "PREPARAR") + "</button>";
     return "<article class='flow-save-campaign'><div class='flow-save-campaign-copy'><h3>" + esc(mode) + "</h3><p>" + esc(stage) + " · " + status + "</p><p>Salvo em " + esc(formatSaveDate(campaign.updatedAt)) + "</p>" +
@@ -317,7 +322,7 @@ export interface EldrathNavigationAPI {
     const selected = state.mapId ? DATA.maps[state.mapId] : null;
     return header("SELEÇÃO DO MAPA", "ETAPA 2 · " + mode.name.toUpperCase()) +
       "<div class='flow-body flow-body-maps flow-body-maps-" + esc(mode.id) + "'><div class='flow-wrap flow-wrap-maps'><h2 class='flow-page-title'>" + esc(mode.id === "masmorra" ? "ESCOLHA UMA MASMORRA" : "CENÁRIO DO MODO") + "</h2>" +
-      "<p class='flow-lead'>" + esc(mode.id === "masmorra" ? "A Cripta Sombria está disponível. O segundo espaço fica reservado para uma região futura." : "Este modo usa o cenário original indicado abaixo.") + "</p>" +
+      "<p class='flow-lead'>" + esc(mode.id === "masmorra" ? "Enfrente os três estágios da Cripta Sombria até o Guardião Caído." : "Este modo usa o cenário original indicado abaixo.") + "</p>" +
       "<div class='flow-map-grid'>" + cards + "</div><div class='flow-action-row'><span class='flow-hint'>" + esc(selected ? "Mapa selecionado: " + selected.name : "Selecione um mapa para continuar.") + "</span>" +
       "<button type='button' class='flow-btn gold' data-action='continue-maps' " + (selected && selected.available ? "" : "disabled") + ">CONTINUAR</button></div></div></div>";
   }
@@ -532,6 +537,83 @@ export interface EldrathNavigationAPI {
       "<div class='flow-party-statuses'>" + effects + "</div><span class='flow-party-mana'>MP — · pendente</span></div></article>";
   }
 
+  type OutcomeKind = "victory" | "defeat" | "draw" | "stage";
+
+  function outcomeKind(engineState:EstadoDaBatalha):OutcomeKind | null {
+    if (engineState.resultado) {
+      if (engineState.resultado.ladoVencedor === 0) return "victory";
+      return engineState.resultado.ladoVencedor === null ? "draw" : "defeat";
+    }
+    return engineState.estagioPendente ? "stage" : null;
+  }
+
+  function heroProgressMarkup(progress:HeroProgress[], xpPerHero:number):string {
+    if (!progress.length) return "";
+    return "<ul class='flow-outcome-heroes'>" + progress.map(function (item) {
+      const hero = DATA.characters.find(function (entry) { return normalizeName(entry.name) === normalizeName(item.classe); });
+      const leveledUp = item.nivel > item.nivelAnterior;
+      const nextLevel = item.xpProximoNivel === null ? "NÍVEL MÁXIMO" : "PRÓXIMO NÍVEL: " + item.xp + "/" + item.xpProximoNivel + " XP";
+      return "<li class='flow-outcome-hero" + (leveledUp ? " leveled" : "") + "'>" +
+        "<div class='flow-outcome-portrait'>" + (hero ? heroSprite(hero, "") : "") + "</div>" +
+        "<div class='flow-outcome-hero-copy'><strong>" + esc(item.nome) + "</strong>" +
+        "<span class='flow-outcome-xp-gain'>+" + xpPerHero + " XP</span>" +
+        "<span>NV " + item.nivelAnterior + (leveledUp ? " → " + item.nivel : "") + " · " + esc(nextLevel) + "</span>" +
+        (leveledUp ? "<em>SUBIU DE NÍVEL!</em>" : "") + "</div></li>";
+    }).join("") + "</ul>";
+  }
+
+  function renderOutcome(engineState:EstadoDaBatalha, mode:ModeData):string {
+    const kind = outcomeKind(engineState);
+    if (!kind || state.outcomeHidden) return "";
+    const runtime = window.EldrathGameRuntime;
+    const stageInfo = engineState.estagio;
+    const pending = engineState.estagioPendente;
+    const result = engineState.resultado;
+    const titles:Record<OutcomeKind, string> = { victory: "VITÓRIA", defeat: "DERROTA", draw: "EMPATE", stage: "ESTÁGIO CONCLUÍDO" };
+    let subtitle = mode.name.toUpperCase();
+    if (pending) subtitle += " · ESTÁGIO 1-" + pending.estagioConcluido + " DE " + (stageInfo ? stageInfo.total : 3);
+    else if (stageInfo) subtitle += " · ESTÁGIO 1-" + stageInfo.atual + " DE " + stageInfo.total;
+    subtitle += " · RODADA " + engineState.rodada;
+    const motivo = pending ? pending.motivo : (result ? result.motivo : "");
+    let reward = "";
+    let actions = "";
+    if (kind === "stage" && pending) {
+      reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>XP DO ESTÁGIO</span><strong>+" + pending.xpDoEstagio + " XP</strong>" +
+        "<span class='flow-outcome-xp-note'>XP acumulado na Masmorra: " + pending.xpAcumulado + " por herói. Ele é creditado aos heróis quando a Masmorra termina.</span></div>" +
+        "<p class='flow-outcome-note'>Antes do estágio 1-" + pending.proximoEstagio + ", sobreviventes recuperam 15% da vida máxima e heróis derrotados voltam com 25%.</p>";
+      actions = "<button type='button' class='flow-btn gold' data-action='outcome-advance-stage'>AVANÇAR PARA O ESTÁGIO 1-" + pending.proximoEstagio + "</button>" +
+        "<button type='button' class='flow-btn secondary' data-action='back-menu'>SALVAR E SAIR</button>";
+    } else if (result) {
+      const xp = result.xpPorHeroi;
+      const progress = xp > 0 && runtime ? runtime.getHeroProgress(xp) : [];
+      if (mode.id === "duelo") {
+        reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>XP RECEBIDO</span><strong>0 XP</strong><span class='flow-outcome-xp-note'>O Duelo não concede XP.</span></div>";
+      } else if (xp > 0) {
+        const label = kind === "victory" ? "XP RECEBIDO POR HERÓI" : "XP DOS ESTÁGIOS VENCIDOS";
+        const note = kind === "victory" ? "Creditado uma única vez e salvo nesta campanha." :
+          "Pela regra da Masmorra, o XP dos estágios vencidos é creditado mesmo com a derrota.";
+        reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>" + label + "</span><strong>+" + xp + " XP</strong><span class='flow-outcome-xp-note'>" + note + "</span></div>" +
+          heroProgressMarkup(progress, xp);
+      } else {
+        reward = "<div class='flow-outcome-xp'><span class='flow-outcome-xp-label'>XP RECEBIDO</span><strong>0 XP</strong><span class='flow-outcome-xp-note'>" +
+          (kind === "victory" ? "Este resultado não concede XP." : "Nenhum XP é concedido nesta derrota.") + "</span></div>";
+      }
+      const retryLabel = kind === "victory" ? "JOGAR NOVAMENTE" : "TENTAR NOVAMENTE";
+      actions = "<button type='button' class='flow-btn gold' data-action='outcome-retry'>" + retryLabel + "</button>" +
+        "<button type='button' class='flow-btn secondary' data-action='outcome-change-team'>ALTERAR EQUIPE</button>" +
+        "<button type='button' class='flow-btn secondary' data-action='back-menu'>CAMPANHAS</button>";
+      actions += "<p class='flow-outcome-note'>Esta campanha fica registrada como concluída. Jogar de novo cria uma nova campanha no mesmo perfil.</p>";
+    }
+    return "<div class='flow-outcome-backdrop' data-outcome='" + kind + "'>" +
+      "<section class='flow-outcome flow-panel' role='dialog' aria-modal='false' aria-labelledby='flow-outcome-title'>" +
+      "<header class='flow-outcome-head'><span class='flow-outcome-kicker'>" + esc(subtitle) + "</span>" +
+      "<h2 id='flow-outcome-title'>" + titles[kind] + "</h2>" +
+      (motivo ? "<p>" + esc(motivo) + "</p>" : "") + "</header>" +
+      reward + "<div class='flow-outcome-actions'>" + actions + "</div>" +
+      "<button type='button' class='flow-outcome-dismiss' data-action='outcome-toggle'>VER ARENA E REGISTRO</button>" +
+      "</section></div>";
+  }
+
   function renderBattle():string {
     const mode = currentMode();
     const map = currentMap();
@@ -540,7 +622,7 @@ export interface EldrathNavigationAPI {
     const stageText = engineState && engineState.estagio ? " · ESTÁGIO " + engineState.estagio.atual + "/" + engineState.estagio.total : "";
     const activeUnit = engineState ? engineState.equipes.flatMap(function (team) { return team.membros; }).find(function (unit) { return unit.ehDaVez; }) : null;
     const statusText = state.battleError ? "ERRO: " + state.battleError : (!engineState ? "Iniciando o motor de combate…" :
-      (engineState.resultado ? engineState.resultado.motivo : (state.battleBusy ? "Resolvendo a ação…" :
+      (engineState.resultado ? engineState.resultado.motivo : engineState.estagioPendente ? engineState.estagioPendente.motivo : (state.battleBusy ? "Resolvendo a ação…" :
         (!engineState.aguardandoJogador ? "A máquina está executando seus turnos…" : "Sua vez: " + (activeUnit ? activeUnit.nome : "escolha uma ação.")))));
     const unitMarkup = engineState ? engineState.equipes.map(function (team:EquipeParaTela, teamIndex:number) {
       return team.membros.map(function (unit, index) { return battleUnitMarkup(unit, teamIndex, index, team.membros.length); }).join("");
@@ -549,7 +631,10 @@ export interface EldrathNavigationAPI {
     const visibleActions = actions.filter(function (action) {
       return state.battleCommand === "attack" ? normalizeName(action.nome) === "ataque basico" : normalizeName(action.nome) !== "ataque basico";
     });
-    const actionPanel = engineState && engineState.resultado ? "<div class='flow-result'><h3>" + esc(engineState.resultado.vencedor || "Empate") + "</h3><p>" + esc(engineState.resultado.motivo) + "</p></div>" :
+    const outcomeOpen = engineState ? outcomeKind(engineState) : null;
+    const actionPanel = engineState && outcomeOpen ? "<div class='flow-result'><h3>" + esc(engineState.resultado ? (engineState.resultado.vencedor || "Empate") : "Estágio concluído") + "</h3><p>" +
+      esc(engineState.resultado ? engineState.resultado.motivo : engineState.estagioPendente ? engineState.estagioPendente.motivo : "") + "</p>" +
+      "<button type='button' class='flow-small-btn' data-action='outcome-toggle'>VER RESULTADO</button></div>" :
       (visibleActions.length ? "<div class='flow-action-list'>" + visibleActions.map(battleActionMarkup).join("") + "</div>" :
         "<p class='flow-detail-copy'>" + esc(actions.length ? "Esta classe não possui outras ações liberadas." : statusText) + "</p>");
     const recentEvents = window.EldrathGameRuntime ? window.EldrathGameRuntime.getEvents().slice(-8).reverse() : [];
@@ -561,7 +646,7 @@ export interface EldrathNavigationAPI {
     const partyColumns = Math.max(1, party.length);
     const errorNotice = state.saveError ? "<div class='flow-battle-inline-notice' role='status'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "";
     const warningMarkup = engineState && engineState.avisos.length ? "<div class='flow-battle-warnings-inline'><strong>AVISOS</strong>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "";
-    const battleStatus = "<div class='flow-battle-status' aria-live='polite'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
+    const battleStatus = "<div class='flow-battle-status' aria-live='polite'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && (engineState.resultado || engineState.estagioPendente) ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
       "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span></div>" +
       "<button type='button' class='flow-small-btn secondary flow-battle-menu' data-action='back-menu'>MENU</button>";
     return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—"), battleStatus) +
@@ -574,7 +659,7 @@ export interface EldrathNavigationAPI {
       "<section class='flow-hud-skills'>" + errorNotice + "<h2 class='flow-section-title'>" + (state.battleCommand === "attack" ? "ATAQUE" : "AÇÕES E HABILIDADES") + "</h2>" + actionPanel + "</section>" +
       "<section class='flow-hud-log'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2><div class='flow-log-scroll'>" + warningMarkup + eventLog + "</div></section></div>" +
       "<div class='flow-party-strip' style='--party-columns:" + partyColumns + "' aria-label='Personagens participantes'>" + partyMarkup + "</div></section>" +
-      "</div></div></main>";
+      "</div></div>" + (engineState ? renderOutcome(engineState, mode) : "") + "</main>";
   }
 
   function hydrateSprites(root:HTMLElement):void {
@@ -763,6 +848,7 @@ export interface EldrathNavigationAPI {
     state.battleError = "";
     state.saveError = "";
     state.battleCommand = "attack";
+    state.outcomeHidden = false;
     render();
     const config = { ...buildBattleConfig(), resume: state.resumeCampaign };
     window.dispatchEvent(new CustomEvent("eldrath:battle:requested", { detail: config }));
@@ -946,7 +1032,7 @@ export interface EldrathNavigationAPI {
     await Promise.all(tasks);
   }
 
-  async function animateBattleActor(actorId:string | null, targetId:string | null, actionName?:string):Promise<void> {
+  async function animateBattleActor(actorId:string | null, targetId:string | null, actionName?:string, targetIds?:string[]):Promise<void> {
     const battleState = state.battleState;
     if (!battleState || !actorId) return;
     const units = battleState.equipes.flatMap(function (team) { return team.membros; });
@@ -965,11 +1051,20 @@ export interface EldrathNavigationAPI {
     const targetUnit = target && nodes.find(function (node) { return node.getAttribute("data-battle-unit") === target.id; });
     const source = sourceUnit && sourceUnit.querySelector<HTMLElement>(".hero-sprite, .enemy-sprite");
     const targetSprite = targetUnit && targetUnit.querySelector<HTMLElement>(".hero-sprite, .enemy-sprite");
+    const areaSprites = (targetIds || []).flatMap(function (id) {
+      const node = nodes.find(function (item) { return item.getAttribute("data-battle-unit") === id; });
+      const sprite = node && node.querySelector<HTMLElement>(".hero-sprite, .enemy-sprite");
+      return sprite ? [sprite] : [];
+    });
     const enemy = DATA.enemies.find(function (item) {
       return normalizeName(item.name) === normalizeName(actor.tipo) || normalizeName(item.name) === normalizeName(actor.nome) ||
         (normalizeName(actor.tipo) === "chefe da raid" && item.id === "eldrath");
     });
-    if (source && targetSprite && enemy) await window.EldrathCombatAnimations.playEnemy(source, targetSprite, enemy);
+    if (source && targetSprite && enemy) await window.EldrathCombatAnimations.playEnemy(source, targetSprite, enemy, areaSprites.length > 1 ? areaSprites : undefined);
+  }
+
+  function battleIsPaused(battleState:EstadoDaBatalha | null):boolean {
+    return !battleState || battleState.aguardandoJogador || !!battleState.resultado || !!battleState.estagioPendente;
   }
 
   async function advanceMachineTurns():Promise<void> {
@@ -978,19 +1073,20 @@ export interface EldrathNavigationAPI {
     state.battleBusy = true;
     render();
     try {
-      while (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
+      while (!battleIsPaused(state.battleState)) {
         const actor = currentActor();
         const fallbackTarget = defaultOpponent(actor);
         const actorId = actor && actor.unit.id;
         const before = state.battleState;
         state.battleState = runtime.advanceAI();
+        const performed = state.battleState.ultimaAcao && state.battleState.ultimaAcao.atorId === actorId ? state.battleState.ultimaAcao : null;
         const changes = changedCombatants(before, state.battleState);
         const hitTarget = changes.find(function (unit) { return unit.id !== actorId; });
-        const updatedActor = state.battleState.equipes.flatMap(function (team) { return team.membros; })
-          .find(function (unit) { return unit.id === actorId; });
-        if (actorId && updatedActor && updatedActor.estaVivo) {
-          await animateBattleActor(actorId, (hitTarget && hitTarget.id) || (fallbackTarget && fallbackTarget.id) || null);
-        }
+        const targetIds = performed && performed.alvosIds.length ? performed.alvosIds :
+          [(hitTarget && hitTarget.id) || (fallbackTarget && fallbackTarget.id) || ""].filter(Boolean);
+        // A ação já foi resolvida pelo motor; a arena ainda mostra o estado anterior,
+        // então a animação toca antes do dano e das barras de vida serem atualizados.
+        if (actorId) await animateBattleActor(actorId, targetIds[0] || null, performed ? performed.habilidadeNome : undefined, targetIds);
         await animateCombatChanges(before, state.battleState);
         render();
         await new Promise<void>(function (resolve) { window.setTimeout(resolve, 230); });
@@ -999,6 +1095,37 @@ export interface EldrathNavigationAPI {
       state.battleError = error instanceof Error ? error.message : String(error);
     }
     state.battleBusy = false;
+    render();
+  }
+
+  async function advanceStage():Promise<void> {
+    const runtime = window.EldrathGameRuntime;
+    if (!runtime || state.battleBusy || !state.battleState || !state.battleState.estagioPendente) return;
+    try {
+      state.battleError = "";
+      state.outcomeHidden = false;
+      state.battleState = runtime.advanceStage();
+    } catch (error:unknown) {
+      state.battleError = error instanceof Error ? error.message : String(error);
+    }
+    render();
+    if (state.battleState && !battleIsPaused(state.battleState)) await advanceMachineTurns();
+  }
+
+  function restartWithNewCampaign(startNow:boolean):void {
+    if (!state.profileId || state.battleBusy) return;
+    try {
+      const campaign = window.EldrathGameRuntime.createCampaign(state.profileId);
+      state.campaignId = campaign.id;
+      state.resumeCampaign = false;
+      state.message = "";
+      state.outcomeHidden = false;
+      state.battleState = null;
+      if (startNow && isTeamValid() && currentMap()) { beginBattle(); return; }
+      state.screen = "characters";
+    } catch (error:unknown) {
+      state.battleError = error instanceof Error ? error.message : String(error);
+    }
     render();
   }
 
@@ -1021,7 +1148,7 @@ export interface EldrathNavigationAPI {
       state.battleState = runtime.execute(skillName, targetId);
       await animateCombatChanges(before, state.battleState);
       render();
-      if (state.battleState && !state.battleState.aguardandoJogador && !state.battleState.resultado) {
+      if (!battleIsPaused(state.battleState)) {
         await advanceMachineTurns();
         return;
       }
@@ -1066,6 +1193,10 @@ export interface EldrathNavigationAPI {
     if (action === "back") { goBack(); return; }
     if (action === "back-menu") { state.screen = state.profileId ? "campaigns" : "profiles"; render(); return; }
     if (action === "back-preparation") { state.screen = "preparation"; render(); return; }
+    if (action === "outcome-toggle") { state.outcomeHidden = !state.outcomeHidden; render(); return; }
+    if (action === "outcome-advance-stage") { void advanceStage(); return; }
+    if (action === "outcome-retry") { restartWithNewCampaign(true); return; }
+    if (action === "outcome-change-team") { restartWithNewCampaign(false); return; }
     if (action === "battle-command" && (id === "attack" || id === "actions")) { state.battleCommand = id; render(); return; }
     if (action === "open-profile" && id) {
       try {
@@ -1139,7 +1270,7 @@ export interface EldrathNavigationAPI {
     state.battleState = battleState;
     state.battleError = "";
     render();
-    if (!battleState.aguardandoJogador && !battleState.resultado) void advanceMachineTurns();
+    if (!battleIsPaused(battleState)) void advanceMachineTurns();
   });
 
   window.addEventListener("eldrath:battle:error", function (event) {

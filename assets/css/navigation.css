@@ -340,13 +340,13 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
   .eldrath-flow *, .eldrath-flow *::before, .eldrath-flow *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
 
-/* Os mapas de Raid e Duelo usam toda a área útil sem deslocar os controles. */
-.flow-body-maps-raid, .flow-body-maps-duelo {
+/* Os mapas de Raid, Duelo e Masmorra usam toda a área útil sem deslocar os controles. */
+.flow-body-maps-raid, .flow-body-maps-duelo, .flow-body-maps-masmorra {
   min-height: 0;
   overflow: hidden;
   padding: clamp(6px, 1vh, 12px) clamp(8px, 2vw, 32px);
 }
-.flow-body-maps-raid .flow-wrap-maps, .flow-body-maps-duelo .flow-wrap-maps {
+.flow-body-maps-raid .flow-wrap-maps, .flow-body-maps-duelo .flow-wrap-maps, .flow-body-maps-masmorra .flow-wrap-maps {
   display: flex;
   flex-direction: column;
   width: min(100%, 1800px);
@@ -354,32 +354,32 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
   min-height: 0;
   margin: 0 auto;
 }
-.flow-body-maps-raid .flow-page-title, .flow-body-maps-duelo .flow-page-title {
+.flow-body-maps-raid .flow-page-title, .flow-body-maps-duelo .flow-page-title, .flow-body-maps-masmorra .flow-page-title {
   flex: 0 0 auto;
   margin: 0 0 5px;
   font-size: 10px;
   line-height: 1.4;
 }
-.flow-body-maps-raid .flow-lead, .flow-body-maps-duelo .flow-lead {
+.flow-body-maps-raid .flow-lead, .flow-body-maps-duelo .flow-lead, .flow-body-maps-masmorra .flow-lead {
   flex: 0 0 auto;
   max-width: none;
   margin: 0 0 8px;
   font-size: 12px;
   line-height: 1.35;
 }
-.flow-body-maps-raid .flow-map-grid, .flow-body-maps-duelo .flow-map-grid {
+.flow-body-maps-raid .flow-map-grid, .flow-body-maps-duelo .flow-map-grid, .flow-body-maps-masmorra .flow-map-grid {
   flex: 1 1 auto;
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   gap: 8px;
 }
-.flow-body-maps-raid .flow-map-card, .flow-body-maps-duelo .flow-map-card {
+.flow-body-maps-raid .flow-map-card, .flow-body-maps-duelo .flow-map-card, .flow-body-maps-masmorra .flow-map-card {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
 }
-.flow-body-maps-raid .flow-map-card > img, .flow-body-maps-duelo .flow-map-card > img {
+.flow-body-maps-raid .flow-map-card > img, .flow-body-maps-duelo .flow-map-card > img, .flow-body-maps-masmorra .flow-map-card > img {
   flex: 1 1 auto;
   width: 100%;
   height: min(80vh, calc(100dvh - 260px));
@@ -390,35 +390,35 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
   object-position: center 50%;
 }
 .flow-body-maps-raid .flow-map-card > img { object-position: center 65%; }
-.flow-body-maps-raid .flow-map-card .map-info, .flow-body-maps-duelo .flow-map-card .map-info {
+.flow-body-maps-raid .flow-map-card .map-info, .flow-body-maps-duelo .flow-map-card .map-info, .flow-body-maps-masmorra .flow-map-card .map-info {
   flex: 0 0 auto;
   padding: 8px 12px;
 }
-.flow-body-maps-raid .flow-map-card h3, .flow-body-maps-duelo .flow-map-card h3 {
+.flow-body-maps-raid .flow-map-card h3, .flow-body-maps-duelo .flow-map-card h3, .flow-body-maps-masmorra .flow-map-card h3 {
   margin-bottom: 4px;
   font-size: 8px;
   line-height: 1.4;
 }
-.flow-body-maps-raid .flow-map-card p, .flow-body-maps-duelo .flow-map-card p {
+.flow-body-maps-raid .flow-map-card p, .flow-body-maps-duelo .flow-map-card p, .flow-body-maps-masmorra .flow-map-card p {
   font-size: 11px;
   line-height: 1.35;
 }
-.flow-body-maps-raid .flow-map-card .flow-inline-rule, .flow-body-maps-duelo .flow-map-card .flow-inline-rule {
+.flow-body-maps-raid .flow-map-card .flow-inline-rule, .flow-body-maps-duelo .flow-map-card .flow-inline-rule, .flow-body-maps-masmorra .flow-map-card .flow-inline-rule {
   margin-top: 6px;
   padding: 6px 8px;
   font-size: 11px;
   line-height: 1.3;
 }
-.flow-body-maps-raid .flow-map-card .flow-small-btn, .flow-body-maps-duelo .flow-map-card .flow-small-btn {
+.flow-body-maps-raid .flow-map-card .flow-small-btn, .flow-body-maps-duelo .flow-map-card .flow-small-btn, .flow-body-maps-masmorra .flow-map-card .flow-small-btn {
   margin-top: 8px;
   padding: 6px 8px;
 }
-.flow-body-maps-raid .flow-action-row, .flow-body-maps-duelo .flow-action-row {
+.flow-body-maps-raid .flow-action-row, .flow-body-maps-duelo .flow-action-row, .flow-body-maps-masmorra .flow-action-row {
   flex: 0 0 auto;
   margin-top: auto;
   padding-top: 8px;
 }
-.flow-body-maps-raid .flow-action-row .flow-btn, .flow-body-maps-duelo .flow-action-row .flow-btn {
+.flow-body-maps-raid .flow-action-row .flow-btn, .flow-body-maps-duelo .flow-action-row .flow-btn, .flow-body-maps-masmorra .flow-action-row .flow-btn {
   padding: 8px 12px;
   font-size: 7px !important;
 }
@@ -432,8 +432,42 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
 }
 
 @media (max-height: 700px) {
-  .flow-body-maps-raid .flow-map-card > img, .flow-body-maps-duelo .flow-map-card > img {
+  .flow-body-maps-raid .flow-map-card > img, .flow-body-maps-duelo .flow-map-card > img, .flow-body-maps-masmorra .flow-map-card > img {
     height: min(80vh, calc(100dvh - 260px));
     max-height: min(80vh, calc(100dvh - 260px));
   }
 }
+
+/* Telas de resultado (vitória, derrota, empate e estágio concluído). */
+.flow-outcome-backdrop { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; padding: clamp(10px, 2.4vw, 28px); overflow: auto; background: radial-gradient(ellipse at 50% 40%, rgba(12, 8, 16, .55), rgba(6, 4, 9, .9) 70%); animation: outcomeFade .32s ease-out both; }
+.flow-outcome { --outcome-accent: #ffd447; --outcome-edge: #8a6a2c; width: min(100%, 620px); max-height: 100%; overflow: auto; padding: clamp(16px, 2.6vw, 26px); border-color: var(--outcome-edge); text-align: center; box-shadow: inset 0 2px 0 rgba(240, 207, 145, .08), 0 0 0 2px #0b070d, 0 18px 46px rgba(0, 0, 0, .6); animation: outcomeRise .42s cubic-bezier(.2, .72, .22, 1) both; }
+[data-outcome="defeat"] .flow-outcome { --outcome-accent: #ff6b5b; --outcome-edge: #7a2b2b; }
+[data-outcome="draw"] .flow-outcome { --outcome-accent: #d9c7e8; --outcome-edge: #5d4a6b; }
+[data-outcome="stage"] .flow-outcome { --outcome-accent: #9fe08a; --outcome-edge: #4f6e3c; }
+.flow-outcome-head { margin-bottom: 14px; }
+.flow-outcome-kicker { display: block; color: #b9a8c8; font: 7px/1.7 "Press Start 2P", monospace; }
+.flow-outcome-head h2 { margin: 10px 0 8px; color: var(--outcome-accent); font: clamp(18px, 3.2vw, 30px)/1.3 "Press Start 2P", monospace; letter-spacing: .06em; text-shadow: 3px 4px #160a11, 0 0 18px color-mix(in srgb, var(--outcome-accent) 35%, transparent); }
+.flow-outcome-head p { margin: 0; color: #e8dcc8; font-size: 14px; line-height: 1.5; }
+.flow-outcome-xp { display: grid; gap: 6px; justify-items: center; margin: 0 auto 12px; padding: 12px; border: 1px solid #5b452c; background: rgba(12, 9, 17, .85); }
+.flow-outcome-xp-label { color: #e8c675; font: 7px/1.6 "Press Start 2P", monospace; }
+.flow-outcome-xp strong { color: var(--outcome-accent); font: 20px/1.3 "Press Start 2P", monospace; text-shadow: 2px 3px #160a11; }
+.flow-outcome-xp-note, .flow-outcome-note { margin: 0; color: #b7a2bf; font-size: 12px; line-height: 1.5; }
+.flow-outcome-note { margin: 4px 0 12px; }
+.flow-outcome-heroes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; text-align: left; }
+.flow-outcome-hero { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid #49354f; background: rgba(19, 14, 23, .9); }
+.flow-outcome-hero.leveled { border-color: #c18a32; box-shadow: inset 0 0 0 1px rgba(255, 212, 71, .25); }
+.flow-outcome-portrait { flex: 0 0 auto; width: 52px; height: 52px; overflow: hidden; }
+.flow-outcome-portrait .hero-sprite { width: 52px; height: 52px; }
+.flow-outcome-hero-copy { min-width: 0; display: grid; gap: 3px; color: #d6c9d9; font-size: 11px; }
+.flow-outcome-hero-copy strong { color: #f6dfaa; font-size: 13px; }
+.flow-outcome-xp-gain { color: var(--outcome-accent); font: 8px/1.5 "Press Start 2P", monospace; }
+.flow-outcome-hero-copy em { color: #ffd447; font: normal 6px/1.5 "Press Start 2P", monospace; }
+.flow-outcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.flow-outcome-actions .flow-outcome-note { flex-basis: 100%; margin: 2px 0 0; }
+.flow-outcome-dismiss { margin-top: 14px; padding: 4px; border: 0; background: none; color: #9b8aa5; font: 6px/1.5 "Press Start 2P", monospace !important; text-decoration: underline; cursor: pointer; }
+.flow-outcome-dismiss:hover { color: #e8c675; }
+.flow-result .flow-small-btn { margin-top: 8px; }
+@keyframes outcomeFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes outcomeRise { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .flow-outcome-backdrop, .flow-outcome { animation: none; } }
+@media (max-width: 650px) { .flow-outcome-actions .flow-btn { width: 100%; } }

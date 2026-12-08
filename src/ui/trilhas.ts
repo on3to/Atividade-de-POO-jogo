@@ -165,11 +165,26 @@ export class TrilhaSonora {
     const volumeInicial = this.audio.volume;
     return new Promise<void>((resolve) => {
       let inicio = 0;
+      let concluido = false;
+      // Se o navegador suspender requestAnimationFrame (aba em segundo plano), o fade termina
+      // pelo temporizador; sem isso `_processando` ficaria preso e nenhuma trilha trocaria mais.
+      const limite = window.setTimeout(() => {
+        if (concluido) return;
+        if (this._fadeFrame) window.cancelAnimationFrame(this._fadeFrame);
+        this.audio.volume = this.audio.paused ? 0 : Math.max(0, Math.min(1, volumeDestino()));
+        finalizar();
+      }, FADE_DURATION_MS + 250);
+      const finalizar = ():void => {
+        concluido = true;
+        window.clearTimeout(limite);
+        this._fadeFrame = 0;
+        resolve();
+      };
       const atualizar = (tempo:number):void => {
+        if (concluido) return;
         if (this.audio.paused) {
           this.audio.volume = 0;
-          this._fadeFrame = 0;
-          resolve();
+          finalizar();
           return;
         }
         if (!inicio) inicio = tempo;
@@ -177,8 +192,7 @@ export class TrilhaSonora {
         const alvo = Math.max(0, Math.min(1, volumeDestino()));
         this.audio.volume = Math.max(0, Math.min(1, volumeInicial + (alvo - volumeInicial) * progresso));
         if (progresso >= 1) {
-          this._fadeFrame = 0;
-          resolve();
+          finalizar();
         } else {
           this._fadeFrame = window.requestAnimationFrame(atualizar);
         }

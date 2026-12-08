@@ -36,7 +36,8 @@ export class SpriteSheet {
   }
 
   public setFrame(node:HTMLElement, frame:SpriteSheetFrame):void {
-    const row = Math.max(0, Math.min(this.rows - 1, Math.trunc(frame.row)));
+    // Linhas fracionárias permitem um ajuste fino do recorte vertical em folhas desalinhadas.
+    const row = Math.max(0, Math.min(this.rows - 1, Number.isFinite(frame.row) ? frame.row : 0));
     const column = Math.max(0, Math.min(this.columns - 1, Math.trunc(frame.column)));
     node.style.backgroundImage = "url(\"" + encodeURI(this.source) + "\")";
     node.style.backgroundSize = (this.columns * 100) + "% " + (this.rows * 100) + "%";

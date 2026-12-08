@@ -15,7 +15,13 @@ export interface CampaignSave {
     accruedXp:number;
     status:CampaignStatus;
     result:string;
+    // Desfecho do último combate concluído (campos opcionais para saves antigos).
+    outcome?:CampaignOutcome;
+    // XP creditado a cada herói quando a campanha foi concluída.
+    rewardXp?:number;
 }
+
+export type CampaignOutcome = 'victory' | 'defeat' | 'draw';
 
 export interface PlayerSaveProfile {
     id:string;
@@ -247,6 +253,8 @@ export class SaveStore {
                 !Number.isFinite(campaign.accruedXp) || campaign.accruedXp < 0 ||
                 !['new', 'in-progress', 'completed'].includes(campaign.status) ||
                 typeof campaign.result !== 'string' ||
+                (campaign.outcome !== undefined && !['victory', 'defeat', 'draw'].includes(campaign.outcome)) ||
+                (campaign.rewardXp !== undefined && (!Number.isFinite(campaign.rewardXp) || campaign.rewardXp < 0)) ||
                 (campaign.mode !== null && !['duelo', 'raid', 'masmorra'].includes(campaign.mode))) {
                 throw new Error('Uma campanha no arquivo de save está inválida.');
             }

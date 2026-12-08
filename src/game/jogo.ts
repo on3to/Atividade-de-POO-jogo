@@ -4,7 +4,7 @@ import { AcaoInvalidaError, JogadorDuplicadoError, JogadorNaoEncontradoError } f
 import type { Habilidade, TipoAlvo } from './habilidades.js';
 import { type EstrategiaCombate, EstrategiaHeroiAtenta, EstrategiaHeroiIniciante } from './ia.js';
 import { Assassino, Barbaro, Curandeiro, Guerreiro, Mago, Paladino, Personagem, type Jogador } from './personagens.js';
-import { type Equipe, type MotorDeTurnos, Masmorra, type ModoBatalha, type ModoComposicao, type ResultadoValidacaoComposicao, RegistroDeCombate, type OuvinteDeEventos, type AoConcluirEncontro, Duelo, Raid, validarComposicaoDeClasses } from './batalha.js';
+import { type Equipe, type MotorDeTurnos, Encontro, Masmorra, type ModoBatalha, type ModoComposicao, type ResultadoValidacaoComposicao, RegistroDeCombate, type OuvinteDeEventos, type RegistroDeAcao, type ResultadoDeEstagio, type AoConcluirEncontro, Duelo, Raid, validarComposicaoDeClasses } from './batalha.js';
 
 // Regras de progressão: converte XP acumulado em nível.
 export class Progressao {
@@ -218,8 +218,16 @@ export class ConversorParaTela {
             aguardandoJogador: !modo.terminou && motor.aguardandoJogador,
             equipes: [ConversorParaTela.equipe(equipeA, motor), ConversorParaTela.equipe(equipeB, motor)],
             avisos: ConversorParaTela.avisos(modo, [...equipeA.membros, ...equipeB.membros]),
-            estagio: modo instanceof Masmorra ? { atual: modo.estagioAtual, total: modo.totalDeEstagios } : null,
-            resultado: resultado ? { vencedor: resultado.vencedora?.nome ?? null, motivo: resultado.motivo } : null,
+            estagio: modo instanceof Masmorra ? { atual: modo.estagioAtual, total: modo.totalDeEstagios, xpAcumulado: modo.xpAcumulado } : null,
+            estagioPendente: modo instanceof Masmorra ? modo.estagioPendente : null,
+            resultado: resultado ? {
+                vencedor: resultado.vencedora?.nome ?? null,
+                motivo: resultado.motivo,
+                ladoVencedor: resultado.vencedora === equipeA ? 0 : resultado.vencedora === equipeB ? 1 : null,
+                // XP que cada herói recebeu ao encerrar o encontro (o Duelo não concede XP).
+                xpPorHeroi: modo instanceof Encontro ? modo.xpGanhoConcedido : 0,
+            } : null,
+            ultimaAcao: motor.ultimaAcao,
         };
     }
 
@@ -382,8 +390,19 @@ export interface EstadoDaBatalha {
     // Faixa de aviso: golpe anunciado, Marca da Cinza etc.
     avisos:string[];
     // Progresso na Masmorra, quando for o caso.
-    estagio:{ atual: number; total: number } | null;
-    resultado:{ vencedor: string | null; motivo: string } | null;
+    estagio:{ atual: number; total: number; xpAcumulado: number } | null;
+    // Estágio da Masmorra vencido aguardando o jogador avançar.
+    estagioPendente:ResultadoDeEstagio | null;
+    resultado:{
+        vencedor: string | null;
+        motivo: string;
+        // Índice da equipe vencedora em `equipes` (0 = heróis/desafiante), ou null no empate.
+        ladoVencedor: 0 | 1 | null;
+        // XP creditado a cada herói no fim do encontro.
+        xpPorHeroi: number;
+    } | null;
+    // Última ação resolvida pelo motor, para a tela sincronizar as animações.
+    ultimaAcao:RegistroDeAcao | null;
 }
 
 // Quem controla um lado: o jogador ou uma das IAs.
@@ -482,9 +501,20 @@ export class Jogo {
         controle:ControleDoLado = 'jogador',
         estagioInicial = 1,
         xpAcumulado = 0,
+        pausarEntreEstagios = false,
     ):EstadoDaBatalha {
         const herois = this.heroisDaConta(idConta, classes);
-        return this.comecar(new Masmorra(herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle), estagioInicial, xpAcumulado));
+        return this.comecar(new Masmorra(
+            herois, this.novoRegistro(), this.salvarXp(idConta), Jogo.estrategia(controle), estagioInicial, xpAcumulado, pausarEntreEstagios,
+        ));
+    }
+
+    // Avança a Masmorra para o próximo estágio depois da tela de estágio concluído.
+    public avancarEstagio():EstadoDaBatalha {
+        const modo = this.modoAtual();
+        if (!(modo instanceof Masmorra)) throw new AcaoInvalidaError('só a Masmorra tem estágios.');
+        modo.avancarParaProximoEstagio();
+        return this.estadoDaBatalha();
     }
 
     // ---------- Turnos ----------
@@ -520,7 +550,7 @@ export class Jogo {
     // Executa turnos da máquina até ser a vez do jogador ou a partida acabar.
     public avancarAteVezDoJogador():EstadoDaBatalha {
         const modo = this.modoAtual();
-        while (!modo.terminou && !modo.motor.aguardandoJogador) modo.motor.avancarTurnoIA();
+        while (!modo.terminou && !modo.motor.aguardandoJogador && !(modo instanceof Masmorra && modo.estagioPendente)) modo.motor.avancarTurnoIA();
         return this.estadoDaBatalha();
     }
 

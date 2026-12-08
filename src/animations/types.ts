@@ -30,4 +30,6 @@ export interface AnimationProfile {
   readonly death:AnimationClip | null;
   readonly hitDuration:number;
   readonly deathDuration:number;
+  // Lado para o qual a arte olha em folhas não direcionais; null quando não há espelhamento.
+  readonly artFaces:"right" | null;
 }

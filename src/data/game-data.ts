@@ -1,6 +1,6 @@
 export type CharacterId = "guerreiro" | "mago" | "curandeiro" | "paladino" | "barbaro" | "assassino";
 export type EnemyId = "esqueleto" | "aranha" | "golem" | "guardiao" | "eldrath";
-export type MapId = "arena" | "covil" | "cripta" | "emBreve";
+export type MapId = "arena" | "covil" | "cripta";
 export type ModeId = "duelo" | "raid" | "masmorra";
 export type RoleType = "tank" | "healer" | "damage";
 
@@ -128,28 +128,28 @@ export interface EldrathGameDataContract {
       behavior: "Ressurge uma vez com 30% da vida. Usa a lâmina quando disponível; caso contrário, ataca o herói da frente."
     },
     {
-      id: "aranha", name: "Aranha Venenosa", type: "Mob da Cripta", sprite: "assets/monsters/aranha.png", spriteCols: 6, spriteRows: 8,
+      id: "aranha", name: "Aranha Venenosa", type: "Mob da Cripta", sprite: "assets/monsters/aranha.png", spriteCols: 6, spriteRows: 9,
       stats: { hp: 45, atk: 11, def: 2, speed: 8 },
       lore: "Aracnídeo gigante que espreita nas teias superiores da cripta e injeta toxina cumulativa.",
       ability: "Picada: recarga 3; causa Veneno.",
       behavior: "Foca o herói com menos vida. O Veneno causa 5 de dano por carga, até 3 cargas."
     },
     {
-      id: "golem", name: "Golem de Pedra", type: "Mob da Cripta", sprite: "assets/monsters/golem.png", spriteCols: 6, spriteRows: 8,
+      id: "golem", name: "Golem de Pedra", type: "Mob da Cripta", sprite: "assets/monsters/golem.png", spriteCols: 6, spriteRows: 9,
       stats: { hp: 100, atk: 14, def: 8, speed: 2 },
       lore: "Colosso rúnico talhado nas rochas abissais. Sua carapaça exige efeitos contínuos ou magia.",
       ability: "Pancada Sísmica: recarga 4; causa 10 de dano em área.",
       behavior: "Imune a Veneno, Queimadura e Sangramento; usa a Pancada Sísmica quando disponível."
     },
     {
-      id: "guardiao", name: "Guardião Caído", type: "Chefe da Cripta", sprite: "assets/monsters/guardiao.png", spriteCols: 6, spriteRows: 8,
+      id: "guardiao", name: "Guardião Caído", type: "Chefe da Cripta", sprite: "assets/monsters/guardiao.png", spriteCols: 6, spriteRows: 9,
       stats: { hp: 220, atk: 18, def: 6, speed: 4, initiative: 10 },
       lore: "Um antigo guardião que teve sua alma consumida pela escuridão. Sua força devastadora representa o último obstáculo para aqueles que desejam conquistar a Cripta Sombria.",
       ability: "Golpe Devastador: recarga 3; causa 40 de dano em um alvo e é anunciado antes de ser executado.",
       behavior: "O anúncio dá uma rodada para preparar a defesa. Stun cancela o golpe; o alvo é provocado ou, sem provocação, o herói de maior ataque."
     },
     {
-      id: "eldrath", name: "Eldrath, o Devorador", type: "Chefe da Raid", sprite: "assets/monsters/eldrath.png", spriteCols: 6, spriteRows: 8,
+      id: "eldrath", name: "Eldrath, o Devorador", type: "Chefe da Raid", sprite: "assets/monsters/eldrath.png", spriteCols: 6, spriteRows: 9,
       stats: { hp: 400, atk: 20, def: 7, speed: 10, initiative: 10 },
       lore: "Uma criatura ancestral que domina o Covil de Brasas. Eldrath possui ataques devastadores e utiliza o poder das chamas para consumir seus adversários.",
       ability: "Esmagador: ataque anunciado com antecedência, indicando alvo e dano.",
@@ -169,10 +169,6 @@ export interface EldrathGameDataContract {
     cripta: {
       id: "cripta", name: "Cripta Sombria", image: "assets/dungeons/Masmorras cripta-sombria.png", width: 1376, height: 768, available: true,
       description: "Uma antiga cripta esquecida, repleta de criaturas que vagam entre as sombras. Aventure-se por seus corredores, enfrente os guardiões e descubra os perigos que aguardam nas profundezas."
-    },
-    emBreve: {
-      id: "emBreve", name: "Em breve", image: "", width: 16, height: 9, available: false,
-      description: "Uma nova região aguarda para ser descoberta. Novos inimigos e desafios serão revelados em futuras atualizações."
     }
   };
 
@@ -184,8 +180,7 @@ export interface EldrathGameDataContract {
 
   // Para adicionar uma masmorra: inclua seu mapa, estágios e este registro.
   const dungeons: DungeonData[] = [
-    { mapId: "cripta", title: "Mapa 1 · Cripta Sombria", available: true, stageIds: ["1-1", "1-2", "1-3"] },
-    { mapId: "emBreve", title: "Mapa 2 · Em breve", available: false, stageIds: [] }
+    { mapId: "cripta", title: "Cripta Sombria", available: true, stageIds: ["1-1", "1-2", "1-3"] }
   ];
 
   const modes: Record<ModeId, ModeData> = {
