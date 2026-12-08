@@ -2,6 +2,7 @@ import type { CharacterData, CharacterId, EnemyData, EnemyId, MapData, MapId, Mo
 import type { BattleRequestConfig } from "./game-engine.js";
 import type { AcaoParaTela, CombatenteParaTela, EfeitoParaTela, EquipeParaTela, EstadoDaBatalha } from "../game/jogo.js";
 import { normalizeNickname, type CampaignSave, type PlayerSaveProfile } from "../game/saves.js";
+import { trilhaSonora, type AreaDoJogo } from "./trilhas.js";
 
 type NavigationScreen = "menu" | "profiles" | "new-profile" | "campaigns" | "modes" | "maps" | "characters" | "preparation" | "battle";
 type BattleCommand = "attack" | "actions";
@@ -39,6 +40,7 @@ export interface EldrathNavigationAPI {
   flow.className = "eldrath-flow";
   flow.setAttribute("aria-live", "polite");
   sceneFrame.appendChild(flow);
+  let iraAtivaNaRaid = false;
 
   const state:NavigationState = {
     screen: "menu",
@@ -77,12 +79,71 @@ export interface EldrathNavigationAPI {
   function currentMap():MapData | null { return state.mapId ? DATA.maps[state.mapId] : null; }
   function selectedHeroes():CharacterData[] { return state.selectedHeroIds.flatMap(function (id) { const hero = heroById(id); return hero ? [hero] : []; }); }
 
-  function header(title:string, step:string):string {
+  function musicControlsMarkup():string {
+    return "<div class='flow-music-controls' aria-label='Controles da trilha sonora'>" +
+      "<button type='button' class='flow-music-toggle' data-music-toggle aria-pressed='" + trilhaSonora.mudo + "' title='Ativar ou silenciar a música'>" + (trilhaSonora.mudo ? "MÚSICA OFF" : "MÚSICA ON") + "</button>" +
+      "<span class='flow-music-state' data-music-state role='status' aria-live='polite'></span>" +
+      "<input type='range' min='0' max='100' step='1' value='" + Math.round(trilhaSonora.volume * 100) + "' data-music-volume aria-label='Volume da música' title='Volume da música'>" +
+      "<output data-music-volume-label>" + Math.round(trilhaSonora.volume * 100) + "%</output>" +
+      "</div>";
+  }
+
+  function header(title:string, step:string, extraMarkup = ""):string {
     return "<header class='flow-topbar'>" +
       "<button type='button' class='flow-back' data-action='back' aria-label='Voltar à etapa anterior'>VOLTAR</button>" +
       "<div><div class='flow-brand'>ABISMO DE ELDRATH</div><div class='flow-step'>" + esc(step) + "</div></div>" +
-      "<h1>" + esc(title) + "</h1>" +
+      "<div class='flow-topbar-right'><div class='flow-topbar-title'><h1>" + esc(title) + "</h1>" + extraMarkup + "</div>" + musicControlsMarkup() + "</div>" +
       "</header>";
+  }
+
+  function atualizarControlesDeMusica():void {
+    const nomes:Record<AreaDoJogo,string> = {
+      "portoes": "PORTÕES", "arena": "ARENA", "cripta": "CRIPTA",
+      "cripta-chefe": "GUARDIÃO", "covil": "COVIL", "covil-ira": "IRA",
+    };
+    const musicState = trilhaSonora.erro ? "ÁUDIO INDISPONÍVEL"
+      : trilhaSonora.mudo ? "MÚSICA OFF"
+        : trilhaSonora.areaAtual ? "♪ " + nomes[trilhaSonora.areaAtual]
+          : "AGUARDANDO ÁUDIO";
+    flow.querySelectorAll<HTMLInputElement>("[data-music-volume]").forEach(function (input) {
+      input.value = String(Math.round(trilhaSonora.volume * 100));
+    });
+    flow.querySelectorAll<HTMLOutputElement>("[data-music-volume-label]").forEach(function (label) {
+      label.value = Math.round(trilhaSonora.volume * 100) + "%";
+      label.textContent = label.value;
+    });
+    flow.querySelectorAll<HTMLButtonElement>("[data-music-toggle]").forEach(function (button) {
+      button.textContent = trilhaSonora.mudo ? "MÚSICA OFF" : "MÚSICA ON";
+      button.setAttribute("aria-pressed", String(trilhaSonora.mudo));
+    });
+    flow.querySelectorAll<HTMLElement>("[data-music-state]").forEach(function (status) {
+      status.textContent = musicState;
+      status.title = trilhaSonora.erro || (trilhaSonora.areaAtual ? "Trilha atual: " + nomes[trilhaSonora.areaAtual] : "A trilha começa após a primeira interação.");
+    });
+  }
+
+  function areaSonoraAtual():AreaDoJogo {
+    if (["menu", "profiles", "new-profile", "campaigns", "modes"].includes(state.screen)) return "portoes";
+    if (state.mapId === "arena") return "arena";
+    if (state.mapId === "cripta") {
+      return state.screen === "battle" && state.battleState?.estagio?.atual === 3 ? "cripta-chefe" : "cripta";
+    }
+    if (state.mapId === "covil" && state.modeId === "raid") {
+      const battle = state.battleState;
+      const boss = battle?.equipes.flatMap(function (team) { return team.membros; }).find(function (unit) {
+        return unit.id === "eldrath" || normalizeName(unit.tipo) === "chefe da raid";
+      });
+      if (state.screen === "battle" && !battle?.resultado && boss && boss.vidaMaxima > 0 && boss.vida / boss.vidaMaxima < 0.5) {
+        iraAtivaNaRaid = true;
+      }
+      if (state.screen === "battle" && !battle?.resultado && iraAtivaNaRaid) return "covil-ira";
+      return "covil";
+    }
+    return "portoes";
+  }
+
+  function atualizarTrilhaDaArea():void {
+    trilhaSonora.tocar(areaSonoraAtual());
   }
 
   function heroSprite(hero:CharacterData, extraClass = ""):string {
@@ -383,29 +444,30 @@ export interface EldrathNavigationAPI {
   type FormationPoint = readonly [left:number, bottom:number];
 
   function formationPoint(teamIndex:number, index:number, total:number, boss:boolean):FormationPoint {
-    if (state.modeId === "duelo") return teamIndex === 0 ? [30, 16] : [70, 16];
+    // Coordenadas são âncoras dos pés na arte original; todas ficam dentro do piso de combate.
+    if (state.modeId === "duelo") return teamIndex === 0 ? [30, 28] : [70, 28];
     if (state.modeId === "masmorra") {
-      const dungeonHeroes:FormationPoint[] = [[30, 45], [30, 14]];
-      const dungeonEnemies:FormationPoint[] = [[70, 45], [70, 14]];
+      const dungeonHeroes:FormationPoint[] = [[30, 46], [40, 34]];
+      const dungeonEnemies:FormationPoint[] = [[68, 46], [78, 34]];
       const positions = teamIndex === 0 ? dungeonHeroes : dungeonEnemies;
       return positions[Math.min(index, positions.length - 1)];
     }
     if (teamIndex === 0) {
-      const raidHeroes:FormationPoint[] = [[25, 57], [44, 57], [25, 23], [44, 23]];
-      const pair:FormationPoint[] = [[29, 43], [38, 26]];
-      const solo:FormationPoint[] = [[32, 34]];
+      const raidHeroes:FormationPoint[] = [[25, 54], [44, 54], [25, 38], [44, 38]];
+      const pair:FormationPoint[] = [[29, 47], [38, 37]];
+      const solo:FormationPoint[] = [[32, 42]];
       return (total >= 4 ? raidHeroes : total === 2 ? pair : solo)[Math.min(index, total >= 4 ? 3 : total === 2 ? 1 : 0)];
     }
-    if (boss) return state.modeId === "raid" ? [72, 29] : [65, 37];
+    if (boss) return state.modeId === "raid" ? [72, 42] : [65, 40];
     if (total >= 4) {
-      const enemies:FormationPoint[] = [[54, 48], [60, 36], [66, 24], [72, 12]];
+      const enemies:FormationPoint[] = [[54, 50], [60, 42], [66, 34], [72, 26]];
       return enemies[Math.min(index, enemies.length - 1)];
     }
     if (total === 2) {
-      const pair:FormationPoint[] = [[55, 42], [62, 27]];
+      const pair:FormationPoint[] = [[55, 46], [62, 35]];
       return pair[Math.min(index, pair.length - 1)];
     }
-    return [68, 32];
+    return [68, 40];
   }
 
   function battleUnitMarkup(unit:CombatenteParaTela, teamIndex:number, index:number, total:number):string {
@@ -418,11 +480,11 @@ export interface EldrathNavigationAPI {
     const hp = Math.max(0, Math.min(100, unit.vidaMaxima ? unit.vida / unit.vidaMaxima * 100 : 0));
     const classes = "flow-battle-unit " + teamClass + (isRival ? " rival" : "") + (isBoss ? " boss" : "") +
       (unit.ehDaVez ? " is-active" : "") + (!unit.estaVivo ? " is-defeated" : "");
-    const zIndex = 5 + Math.round((100 - bottom) / 10);
+    const zIndex = 10 + Math.round((100 - bottom) / 10);
     const sprite = battleUnitSprite(unit);
     return "<div class='" + classes + "' style='--unit-left:" + left + "%;--unit-bottom:" + bottom +
       "%;--unit-scale:" + scale + ";--unit-z:" + zIndex + ";--unit-hp:" + hp +
-      "%;' data-battle-unit='" + esc(unit.id) + "' data-side='" + teamClass + "'>" +
+      "%;' data-map-left='" + left + "' data-map-bottom='" + bottom + "' data-battle-unit='" + esc(unit.id) + "' data-side='" + teamClass + "'>" +
       "<div class='unit-hud'><span class='unit-name'>" + esc(unit.nome) + "</span>" +
       "<span class='unit-health-bar' role='progressbar' aria-label='Vida de " + esc(unit.nome) + "' aria-valuemin='0' aria-valuemax='" + unit.vidaMaxima + "' aria-valuenow='" + unit.vida + "'><i></i></span></div>" +
       "<div class='unit-sprite'>" + sprite + "</div></div>";
@@ -435,7 +497,8 @@ export interface EldrathNavigationAPI {
       return "<div class='flow-map-cleanup-patch " + className + "'><img src='" + source + "' alt='' aria-hidden='true' draggable='false' loading='eager'></div>";
     };
     return "<div class='flow-map-cleanup' aria-hidden='true'>" +
-      patch("patch-legacy-hud") + patch("patch-static-guardian") + patch("patch-static-party") + "</div>";
+      patch("patch-legacy-hud") + patch("patch-static-party-warrior") +
+      patch("patch-static-party-assassin") + "</div>";
   }
 
   function battleActionMarkup(action:AcaoParaTela):string {
@@ -496,20 +559,20 @@ export interface EldrathNavigationAPI {
     const party = engineState ? (mode.id === "duelo" ? engineState.equipes.flatMap(function (team) { return team.membros; }) : engineState.equipes[0].membros) : [];
     const partyMarkup = party.map(partyCardMarkup).join("");
     const partyColumns = Math.max(1, party.length);
-    const errorNotice = state.battleError ? "<div class='flow-battle-notice error-notice'>" + esc(state.battleError) + "</div>" :
-      (state.saveError ? "<div class='flow-battle-notice error-notice'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "");
-    return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—")) +
+    const errorNotice = state.saveError ? "<div class='flow-battle-inline-notice' role='status'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "";
+    const warningMarkup = engineState && engineState.avisos.length ? "<div class='flow-battle-warnings-inline'><strong>AVISOS</strong>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "";
+    const battleStatus = "<div class='flow-battle-status' aria-live='polite'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
+      "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span></div>" +
+      "<button type='button' class='flow-small-btn secondary flow-battle-menu' data-action='back-menu'>MENU</button>";
+    return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—"), battleStatus) +
       "<main class='flow-body flow-body-battle'><div class='flow-wrap flow-wrap-battle'>" +
-      "<div class='flow-battle-stage'><div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + ";--arena-inverse-ratio:" + (map.height / map.width) + "'>" + image(map.image, map.name, "board-bg") + battleMapCleanupMarkup(map.id, map.image) + unitMarkup +
-      "<div class='flow-battle-top-info'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
-      "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span><button type='button' class='flow-small-btn secondary' data-action='back-menu'>MENU</button></div>" +
-      errorNotice + (engineState && engineState.avisos.length ? "<div class='flow-battle-warnings on-board'>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "") +
+      "<div class='flow-battle-stage'><div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + ";--arena-inverse-ratio:" + (map.height / map.width) + "'>" + image(map.image, map.name, "board-bg") + battleMapCleanupMarkup(map.id, map.image) + "<div class='flow-battle-actors'>" + unitMarkup + "</div>" +
       "</div></div><section class='flow-battle-hud' aria-label='Painel de combate'><div class='flow-hud-main'>" +
       "<nav class='flow-command-menu' aria-label='Comandos de combate'><span class='flow-command-caption'>COMANDOS</span>" +
       battleCommandButton("attack", "ATAQUE", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) +
       battleCommandButton("actions", "AÇÕES", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) + "</nav>" +
-      "<section class='flow-hud-skills'><h2 class='flow-section-title'>" + (state.battleCommand === "attack" ? "ATAQUE" : "AÇÕES E HABILIDADES") + "</h2>" + actionPanel + "</section>" +
-      "<section class='flow-hud-log'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2><div class='flow-log-scroll'>" + eventLog + "</div></section></div>" +
+      "<section class='flow-hud-skills'>" + errorNotice + "<h2 class='flow-section-title'>" + (state.battleCommand === "attack" ? "ATAQUE" : "AÇÕES E HABILIDADES") + "</h2>" + actionPanel + "</section>" +
+      "<section class='flow-hud-log'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2><div class='flow-log-scroll'>" + warningMarkup + eventLog + "</div></section></div>" +
       "<div class='flow-party-strip' style='--party-columns:" + partyColumns + "' aria-label='Personagens participantes'>" + partyMarkup + "</div></section>" +
       "</div></div></main>";
   }
@@ -541,7 +604,94 @@ export interface EldrathNavigationAPI {
     });
   }
 
+  function objectPositionFactor(value:string, freeSpace:number):number {
+    const token = value.toLowerCase();
+    if (token === "left" || token === "top") return 0;
+    if (token === "right" || token === "bottom") return 1;
+    if (token === "center") return .5;
+    if (token.endsWith("%")) {
+      const percentage = Number.parseFloat(token);
+      return Number.isFinite(percentage) ? percentage / 100 : .5;
+    }
+    if (token.endsWith("px")) {
+      const pixels = Number.parseFloat(token);
+      return Number.isFinite(pixels) && freeSpace !== 0 ? pixels / freeSpace : 0;
+    }
+    return .5;
+  }
+
+  function clamp(value:number, minimum:number, maximum:number):number {
+    if (maximum < minimum) return (minimum + maximum) / 2;
+    return Math.min(maximum, Math.max(minimum, value));
+  }
+
+  function layoutBattleUnits():void {
+    const board = document.getElementById("battle-board");
+    const image = board && board.querySelector<HTMLImageElement>("img.board-bg");
+    if (!board || !image) return;
+    if (!image.complete || !image.naturalWidth || !image.naturalHeight) {
+      image.addEventListener("load", function () { window.requestAnimationFrame(layoutBattleUnits); }, { once: true });
+      return;
+    }
+
+    const boardRect = board.getBoundingClientRect();
+    if (!boardRect.width || !boardRect.height) return;
+    const fit = window.getComputedStyle(image).objectFit;
+    const containScale = Math.min(boardRect.width / image.naturalWidth, boardRect.height / image.naturalHeight);
+    const coverScale = Math.max(boardRect.width / image.naturalWidth, boardRect.height / image.naturalHeight);
+    const scale = fit === "contain" ? containScale
+      : fit === "none" ? 1
+        : fit === "scale-down" ? Math.min(1, containScale)
+          : Math.max(coverScale, 0);
+    const renderedWidth = fit === "fill" ? boardRect.width : image.naturalWidth * scale;
+    const renderedHeight = fit === "fill" ? boardRect.height : image.naturalHeight * scale;
+    const freeX = boardRect.width - renderedWidth;
+    const freeY = boardRect.height - renderedHeight;
+    const position = window.getComputedStyle(image).objectPosition.trim().split(/\s+/);
+    const offsetX = freeX * objectPositionFactor(position[0] || "50%", freeX);
+    const offsetY = freeY * objectPositionFactor(position[1] || position[0] || "50%", freeY);
+
+    const cleanup = board.querySelector<HTMLElement>(".flow-map-cleanup");
+    if (cleanup) {
+      cleanup.style.left = offsetX + "px";
+      cleanup.style.top = offsetY + "px";
+      cleanup.style.width = renderedWidth + "px";
+      cleanup.style.height = renderedHeight + "px";
+      cleanup.dataset.aligned = "true";
+    }
+
+    board.querySelectorAll<HTMLElement>(".flow-battle-unit[data-map-left][data-map-bottom]").forEach(function (unit) {
+      const mapLeft = Number.parseFloat(unit.dataset.mapLeft || "50");
+      const mapBottom = Number.parseFloat(unit.dataset.mapBottom || "50");
+      const sourceX = mapLeft / 100 * renderedWidth;
+      const sourceY = (100 - mapBottom) / 100 * renderedHeight;
+      const projectedLeft = (sourceX + offsetX) / boardRect.width * 100;
+      const viewY = (sourceY + offsetY) / boardRect.height * 100;
+      const projectedBottom = 100 - viewY;
+      const unitRect = unit.getBoundingClientRect();
+      const visualSafety = 24;
+      const halfWidth = (unitRect.width / 2 + visualSafety) / boardRect.width * 100;
+      const unitHeight = (unitRect.height + visualSafety) / boardRect.height * 100;
+      const bottomSafety = visualSafety / boardRect.height * 100;
+      const viewLeft = clamp(projectedLeft, halfWidth, 100 - halfWidth);
+      const viewBottom = clamp(projectedBottom, bottomSafety, 100 - unitHeight);
+      unit.style.setProperty("--unit-left", viewLeft + "%");
+      unit.style.setProperty("--unit-bottom", viewBottom + "%");
+      unit.style.setProperty("--unit-z", String(10 + Math.round((100 - viewBottom) / 10)));
+      if (Math.abs(viewLeft - projectedLeft) > .01 || Math.abs(viewBottom - projectedBottom) > .01) {
+        unit.dataset.positionClamped = "true";
+      } else {
+        delete unit.dataset.positionClamped;
+      }
+    });
+  }
+
+  function scheduleBattleUnitLayout():void {
+    window.requestAnimationFrame(layoutBattleUnits);
+  }
+
   function render():void {
+    atualizarTrilhaDaArea();
     if (state.screen === "menu") {
       window.EldrathCombatAnimations.release(flow);
       flow.classList.remove("is-open");
@@ -563,6 +713,8 @@ export interface EldrathNavigationAPI {
     flow.innerHTML = markup;
     hydrateSprites(flow);
     bindSaveInputs();
+    atualizarControlesDeMusica();
+    scheduleBattleUnitLayout();
   }
 
   function goBack():void {
@@ -604,6 +756,7 @@ export interface EldrathNavigationAPI {
 
   function beginBattle():void {
     if (!isTeamValid() || !currentMap()) return;
+    iraAtivaNaRaid = false;
     state.screen = "battle";
     state.battleState = null;
     state.battleBusy = false;
@@ -891,7 +1044,20 @@ export interface EldrathNavigationAPI {
     }
   }
 
+  flow.addEventListener("input", function (event:Event) {
+    const input = event.target as HTMLInputElement | null;
+    if (!(input instanceof HTMLInputElement) || !input.matches("[data-music-volume]")) return;
+    trilhaSonora.volume = Number(input.value) / 100;
+    atualizarControlesDeMusica();
+  });
+
   flow.addEventListener("click", function (event:MouseEvent) {
+    const musicButton = (event.target as Element | null)?.closest("[data-music-toggle]");
+    if (musicButton) {
+      trilhaSonora.alternarMudo();
+      atualizarControlesDeMusica();
+      return;
+    }
     const button = (event.target as Element | null)?.closest("[data-action]") as HTMLElement | null;
     if (!button) return;
     const action = button.getAttribute("data-action");
@@ -966,6 +1132,8 @@ export interface EldrathNavigationAPI {
     if (action === "play-team") { void runTeamAnimations(); }
   });
 
+  window.addEventListener("eldrath:music:state", atualizarControlesDeMusica);
+
   window.addEventListener("eldrath:battle:started", function (event) {
     const battleState = event.detail.state;
     state.battleState = battleState;
@@ -984,6 +1152,8 @@ export interface EldrathNavigationAPI {
     state.saveError = event.detail.message || "O progresso não foi salvo.";
     render();
   });
+
+  window.addEventListener("resize", scheduleBattleUnitLayout);
 
   document.addEventListener("click", function (event:MouseEvent) {
     const target = event.target;

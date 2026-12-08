@@ -33,7 +33,7 @@
           class="pixel-btn px-2.5 py-2 text-[9px] sm:text-[10px] flex items-center gap-1.5 opacity-90 hover:opacity-100"
         >
           <span id="audioStatusIcon">🔇</span>
-          <span id="audioStatusText" class="hidden sm:inline">SOM: OFF</span>
+          <span id="audioStatusText" class="hidden sm:inline">AMBIENTE: OFF</span>
         </button>
       </div>
 
@@ -156,6 +156,17 @@
                 <span id="ambientVolLabel" class="text-[#cbc048]">60%</span>
               </div>
               <input id="ambientVolSlider" type="range" min="0" max="100" value="60" class="pixel-slider w-full" />
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <div class="flex justify-between">
+                <span>TRILHA SONORA</span>
+                <span id="musicVolLabel" class="text-[#cbc048]">50%</span>
+              </div>
+              <div class="flex items-center gap-3">
+                <input id="musicVolSlider" type="range" min="0" max="100" value="50" aria-label="Volume da música" class="pixel-slider w-full" />
+                <button id="musicMuteToggle" type="button" aria-pressed="false" class="pixel-btn shrink-0 px-2.5 py-1 text-[8px]">MÚSICA ON</button>
+              </div>
             </div>
 
             <div class="flex flex-col gap-1.5">

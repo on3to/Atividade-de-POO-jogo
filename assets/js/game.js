@@ -1,4 +1,4 @@
-﻿(function () {
+(function () {
   "use strict";
   const factories = {    'game/balanceamento.js': function (module, exports, require) {
 "use strict";
@@ -3906,9 +3906,220 @@ class AnimationController {
 exports.AnimationController = AnimationController;
 
     },
+    'ui/trilhas.js': function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.trilhaSonora = exports.TrilhaSonora = void 0;
+const ARQUIVOS = {
+    "portoes": "assets/audio/01a_portoes_do_abismo_coro.mp3",
+    "arena": "assets/audio/02a_arena_de_areia_negra_tambores.mp3",
+    "cripta": "assets/audio/03a_cripta_sombria_exploracao.mp3",
+    "cripta-chefe": "assets/audio/03b_cripta_sombria_guardiao.mp3",
+    "covil": "assets/audio/04a_covil_de_brasas_marcha.mp3",
+    "covil-ira": "assets/audio/04b_covil_de_brasas_fase_de_ira.mp3",
+};
+const PREFERENCES_KEY = "abismo-de-eldrath:music";
+const FADE_DURATION_MS = 500;
+class TrilhaSonora {
+    constructor() {
+        this._area = null;
+        this._areaSolicitada = null;
+        this._volume = 0.5;
+        this._mudo = false;
+        this._erro = "";
+        this._desbloqueada = false;
+        this._processando = false;
+        this._fadeFrame = 0;
+        this._unlockHandler = null;
+        this.aoFalharCarregamento = () => {
+            this._erro = "Não foi possível carregar esta trilha.";
+            this._desbloqueada = false;
+            this._area = null;
+            this.audio.pause();
+            this.audio.volume = 0;
+            this.instalarDesbloqueio();
+            this.publicarEstado();
+        };
+        this.restaurarPreferencias();
+        this.audio = new Audio();
+        this.audio.preload = "auto";
+        this.audio.loop = true;
+        this.audio.volume = 0;
+        this.audio.addEventListener("error", this.aoFalharCarregamento);
+        this.instalarDesbloqueio();
+    }
+    get volume() { return this._volume; }
+    set volume(valor) {
+        const normalizado = Number.isFinite(valor) ? Math.max(0, Math.min(1, valor)) : this._volume;
+        if (normalizado === this._volume)
+            return;
+        this._volume = normalizado;
+        this.salvarPreferencias();
+        if (!this._processando && !this.audio.paused)
+            this.audio.volume = this._mudo ? 0 : this._volume;
+        this.publicarEstado();
+    }
+    get mudo() { return this._mudo; }
+    set mudo(valor) {
+        const normalizado = Boolean(valor);
+        if (normalizado === this._mudo)
+            return;
+        this._mudo = normalizado;
+        this.salvarPreferencias();
+        if (!this._processando && !this.audio.paused)
+            this.audio.volume = this._mudo ? 0 : this._volume;
+        this.publicarEstado();
+    }
+    get areaAtual() { return this._area; }
+    get erro() { return this._erro; }
+    alternarMudo() { this.mudo = !this._mudo; }
+    // Guarda o destino antes do primeiro gesto; o navegador só libera Audio.play() depois dele.
+    tocar(area) {
+        this._areaSolicitada = area;
+        if (!this._desbloqueada || (this._area === area && !this.audio.paused && !this._erro)) {
+            this.publicarEstado();
+            return;
+        }
+        void this.processarTransicao();
+    }
+    restaurarPreferencias() {
+        try {
+            const raw = window.localStorage.getItem(PREFERENCES_KEY);
+            if (!raw)
+                return;
+            const value = JSON.parse(raw);
+            if (typeof value.volume === "number" && Number.isFinite(value.volume))
+                this._volume = Math.max(0, Math.min(1, value.volume));
+            if (typeof value.muted === "boolean")
+                this._mudo = value.muted;
+        }
+        catch { /* Preferências indisponíveis: usa os valores padrão sem afetar o jogo. */ }
+    }
+    salvarPreferencias() {
+        try {
+            window.localStorage.setItem(PREFERENCES_KEY, JSON.stringify({ volume: this._volume, muted: this._mudo }));
+        }
+        catch { /* O áudio continua funcionando sem persistência local. */ }
+    }
+    instalarDesbloqueio() {
+        if (this._unlockHandler || typeof document === "undefined")
+            return;
+        this._unlockHandler = () => {
+            this._desbloqueada = true;
+            this.removerDesbloqueio();
+            // Uma interação pode retentar tanto o bloqueio de autoplay quanto uma falha transitória de carga.
+            this._erro = "";
+            void this.processarTransicao();
+        };
+        document.addEventListener("pointerdown", this._unlockHandler, true);
+        document.addEventListener("keydown", this._unlockHandler, true);
+    }
+    removerDesbloqueio() {
+        if (!this._unlockHandler)
+            return;
+        document.removeEventListener("pointerdown", this._unlockHandler, true);
+        document.removeEventListener("keydown", this._unlockHandler, true);
+        this._unlockHandler = null;
+    }
+    async processarTransicao() {
+        if (this._processando || !this._desbloqueada)
+            return;
+        this._processando = true;
+        try {
+            while (!this._erro && (this._areaSolicitada !== this._area || (this._area !== null && this.audio.paused))) {
+                const destino = this._areaSolicitada;
+                if (this._area !== null && !this.audio.paused) {
+                    await this.esmaecer(() => 0);
+                    this.audio.pause();
+                    this.audio.volume = 0;
+                    this._area = null;
+                }
+                if (destino === null)
+                    break;
+                if (destino !== this._areaSolicitada)
+                    continue;
+                this.audio.pause();
+                this.audio.src = ARQUIVOS[destino];
+                this.audio.loop = true;
+                this.audio.volume = 0;
+                this._erro = "";
+                try {
+                    await this.audio.play();
+                }
+                catch {
+                    this._area = null;
+                    this._erro = this.audio.error || this._erro === "Não foi possível carregar esta trilha."
+                        ? "Não foi possível carregar esta trilha."
+                        : "Aguardando interação do jogador.";
+                    this._desbloqueada = false;
+                    this.instalarDesbloqueio();
+                    break;
+                }
+                this._area = destino;
+                this.publicarEstado();
+                await this.esmaecer(() => this._mudo ? 0 : this._volume);
+            }
+        }
+        catch {
+            this._erro = "Não foi possível reproduzir esta trilha.";
+            this.audio.pause();
+            this.audio.volume = 0;
+            this._area = null;
+            this.publicarEstado();
+        }
+        finally {
+            this._processando = false;
+            this.publicarEstado();
+            if (this._desbloqueada && !this._erro && (this._areaSolicitada !== this._area || (this._area !== null && this.audio.paused))) {
+                void this.processarTransicao();
+            }
+        }
+    }
+    esmaecer(volumeDestino) {
+        if (this._fadeFrame)
+            window.cancelAnimationFrame(this._fadeFrame);
+        const volumeInicial = this.audio.volume;
+        return new Promise((resolve) => {
+            let inicio = 0;
+            const atualizar = (tempo) => {
+                if (this.audio.paused) {
+                    this.audio.volume = 0;
+                    this._fadeFrame = 0;
+                    resolve();
+                    return;
+                }
+                if (!inicio)
+                    inicio = tempo;
+                const progresso = Math.min(1, (tempo - inicio) / FADE_DURATION_MS);
+                const alvo = Math.max(0, Math.min(1, volumeDestino()));
+                this.audio.volume = Math.max(0, Math.min(1, volumeInicial + (alvo - volumeInicial) * progresso));
+                if (progresso >= 1) {
+                    this._fadeFrame = 0;
+                    resolve();
+                }
+                else {
+                    this._fadeFrame = window.requestAnimationFrame(atualizar);
+                }
+            };
+            this._fadeFrame = window.requestAnimationFrame(atualizar);
+        });
+    }
+    publicarEstado() {
+        if (typeof window === "undefined")
+            return;
+        window.dispatchEvent(new CustomEvent("eldrath:music:state", {
+            detail: { volume: this._volume, muted: this._mudo, area: this._area, error: this._erro },
+        }));
+    }
+}
+exports.TrilhaSonora = TrilhaSonora;
+exports.trilhaSonora = new TrilhaSonora();
+
+    },
     'ui/main-scene.js': function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const trilhas_js_1 = require("./trilhas.js");
 function requireElement(id) {
     const element = document.getElementById(id);
     if (!element)
@@ -4742,6 +4953,25 @@ function setupUIEvents() {
         sfxLabel.textContent = `${val}%`;
         audioEngine.sfxVolume = val / 100;
     });
+    const musicSlider = requireElement("musicVolSlider");
+    const musicLabel = requireElement("musicVolLabel");
+    const musicMuteToggle = requireElement("musicMuteToggle");
+    const updateMusicSettings = () => {
+        musicSlider.value = String(Math.round(trilhas_js_1.trilhaSonora.volume * 100));
+        musicLabel.textContent = musicSlider.value + "%";
+        musicMuteToggle.textContent = trilhas_js_1.trilhaSonora.mudo ? "MÚSICA OFF" : "MÚSICA ON";
+        musicMuteToggle.setAttribute("aria-pressed", String(trilhas_js_1.trilhaSonora.mudo));
+    };
+    musicSlider.addEventListener("input", () => {
+        trilhas_js_1.trilhaSonora.volume = Number(musicSlider.value) / 100;
+        updateMusicSettings();
+    });
+    musicMuteToggle.addEventListener("click", () => {
+        trilhas_js_1.trilhaSonora.alternarMudo();
+        updateMusicSettings();
+    });
+    window.addEventListener("eldrath:music:state", updateMusicSettings);
+    updateMusicSettings();
     requireElement("btnResetSettings").addEventListener("click", () => {
         audioEngine.playClick();
         darknessLevel = 2;
@@ -4754,6 +4984,9 @@ function setupUIEvents() {
         ambientLabel.textContent = "60%";
         audioEngine.ambientVolume = 0.6;
         audioEngine.updateVolumes();
+        trilhas_js_1.trilhaSonora.volume = 0.5;
+        trilhas_js_1.trilhaSonora.mudo = false;
+        updateMusicSettings();
         sfxSlider.value = "75";
         sfxLabel.textContent = "75%";
         audioEngine.sfxVolume = 0.75;
@@ -4771,7 +5004,7 @@ function setupUIEvents() {
         audioEngine.muted = !audioEngine.muted;
         audioEngine.updateVolumes();
         audioStatusIcon.textContent = audioEngine.muted ? "🔇" : "🔊";
-        audioStatusText.textContent = audioEngine.muted ? "SOM: OFF" : "SOM: ON";
+        audioStatusText.textContent = audioEngine.muted ? "AMBIENTE: OFF" : "AMBIENTE: ON";
         if (!audioEngine.muted)
             audioEngine.playHover();
     });
@@ -5189,6 +5422,10 @@ const EFFECT_METRICS = {
     function dash(source, target, duration) {
         if (!target || typeof source.animate !== "function")
             return Promise.resolve();
+        const stage = getStage(source, target);
+        if (!stage)
+            return Promise.resolve();
+        const stageRect = stage.getBoundingClientRect();
         const sourceRect = source.getBoundingClientRect();
         const targetRect = target.getBoundingClientRect();
         const deltaX = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
@@ -5201,8 +5438,15 @@ const EFFECT_METRICS = {
         const travel = Math.min(460, Math.max(0, distance - sourceRadius - targetRadius));
         if (travel < 1)
             return Promise.resolve();
-        const offsetX = deltaX / distance * travel;
-        const offsetY = deltaY / distance * travel;
+        const requestedX = deltaX / distance * travel;
+        const requestedY = deltaY / distance * travel;
+        const safeInset = 12;
+        const minX = stageRect.left + safeInset - sourceRect.left;
+        const maxX = stageRect.right - safeInset - sourceRect.right;
+        const minY = stageRect.top + safeInset - sourceRect.top;
+        const maxY = stageRect.bottom - safeInset - sourceRect.bottom;
+        const offsetX = maxX < minX ? 0 : Math.min(maxX, Math.max(minX, requestedX));
+        const offsetY = maxY < minY ? 0 : Math.min(maxY, Math.max(minY, requestedY));
         const offset = "translate(" + offsetX + "px, " + offsetY + "px)";
         const movement = source.animate([
             { transform: "translate(0, 0)" },
@@ -5368,6 +5612,7 @@ const EFFECT_METRICS = {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const saves_js_1 = require("../game/saves.js");
+const trilhas_js_1 = require("./trilhas.js");
 (function () {
     "use strict";
     const DATA = window.EldrathGameData;
@@ -5380,6 +5625,7 @@ const saves_js_1 = require("../game/saves.js");
     flow.className = "eldrath-flow";
     flow.setAttribute("aria-live", "polite");
     sceneFrame.appendChild(flow);
+    let iraAtivaNaRaid = false;
     const state = {
         screen: "menu",
         modeId: null,
@@ -5414,12 +5660,70 @@ const saves_js_1 = require("../game/saves.js");
     function currentMode() { return state.modeId ? DATA.modes[state.modeId] : null; }
     function currentMap() { return state.mapId ? DATA.maps[state.mapId] : null; }
     function selectedHeroes() { return state.selectedHeroIds.flatMap(function (id) { const hero = heroById(id); return hero ? [hero] : []; }); }
-    function header(title, step) {
+    function musicControlsMarkup() {
+        return "<div class='flow-music-controls' aria-label='Controles da trilha sonora'>" +
+            "<button type='button' class='flow-music-toggle' data-music-toggle aria-pressed='" + trilhas_js_1.trilhaSonora.mudo + "' title='Ativar ou silenciar a música'>" + (trilhas_js_1.trilhaSonora.mudo ? "MÚSICA OFF" : "MÚSICA ON") + "</button>" +
+            "<span class='flow-music-state' data-music-state role='status' aria-live='polite'></span>" +
+            "<input type='range' min='0' max='100' step='1' value='" + Math.round(trilhas_js_1.trilhaSonora.volume * 100) + "' data-music-volume aria-label='Volume da música' title='Volume da música'>" +
+            "<output data-music-volume-label>" + Math.round(trilhas_js_1.trilhaSonora.volume * 100) + "%</output>" +
+            "</div>";
+    }
+    function header(title, step, extraMarkup = "") {
         return "<header class='flow-topbar'>" +
             "<button type='button' class='flow-back' data-action='back' aria-label='Voltar à etapa anterior'>VOLTAR</button>" +
             "<div><div class='flow-brand'>ABISMO DE ELDRATH</div><div class='flow-step'>" + esc(step) + "</div></div>" +
-            "<h1>" + esc(title) + "</h1>" +
+            "<div class='flow-topbar-right'><div class='flow-topbar-title'><h1>" + esc(title) + "</h1>" + extraMarkup + "</div>" + musicControlsMarkup() + "</div>" +
             "</header>";
+    }
+    function atualizarControlesDeMusica() {
+        const nomes = {
+            "portoes": "PORTÕES", "arena": "ARENA", "cripta": "CRIPTA",
+            "cripta-chefe": "GUARDIÃO", "covil": "COVIL", "covil-ira": "IRA",
+        };
+        const musicState = trilhas_js_1.trilhaSonora.erro ? "ÁUDIO INDISPONÍVEL"
+            : trilhas_js_1.trilhaSonora.mudo ? "MÚSICA OFF"
+                : trilhas_js_1.trilhaSonora.areaAtual ? "♪ " + nomes[trilhas_js_1.trilhaSonora.areaAtual]
+                    : "AGUARDANDO ÁUDIO";
+        flow.querySelectorAll("[data-music-volume]").forEach(function (input) {
+            input.value = String(Math.round(trilhas_js_1.trilhaSonora.volume * 100));
+        });
+        flow.querySelectorAll("[data-music-volume-label]").forEach(function (label) {
+            label.value = Math.round(trilhas_js_1.trilhaSonora.volume * 100) + "%";
+            label.textContent = label.value;
+        });
+        flow.querySelectorAll("[data-music-toggle]").forEach(function (button) {
+            button.textContent = trilhas_js_1.trilhaSonora.mudo ? "MÚSICA OFF" : "MÚSICA ON";
+            button.setAttribute("aria-pressed", String(trilhas_js_1.trilhaSonora.mudo));
+        });
+        flow.querySelectorAll("[data-music-state]").forEach(function (status) {
+            status.textContent = musicState;
+            status.title = trilhas_js_1.trilhaSonora.erro || (trilhas_js_1.trilhaSonora.areaAtual ? "Trilha atual: " + nomes[trilhas_js_1.trilhaSonora.areaAtual] : "A trilha começa após a primeira interação.");
+        });
+    }
+    function areaSonoraAtual() {
+        if (["menu", "profiles", "new-profile", "campaigns", "modes"].includes(state.screen))
+            return "portoes";
+        if (state.mapId === "arena")
+            return "arena";
+        if (state.mapId === "cripta") {
+            return state.screen === "battle" && state.battleState?.estagio?.atual === 3 ? "cripta-chefe" : "cripta";
+        }
+        if (state.mapId === "covil" && state.modeId === "raid") {
+            const battle = state.battleState;
+            const boss = battle?.equipes.flatMap(function (team) { return team.membros; }).find(function (unit) {
+                return unit.id === "eldrath" || normalizeName(unit.tipo) === "chefe da raid";
+            });
+            if (state.screen === "battle" && !battle?.resultado && boss && boss.vidaMaxima > 0 && boss.vida / boss.vidaMaxima < 0.5) {
+                iraAtivaNaRaid = true;
+            }
+            if (state.screen === "battle" && !battle?.resultado && iraAtivaNaRaid)
+                return "covil-ira";
+            return "covil";
+        }
+        return "portoes";
+    }
+    function atualizarTrilhaDaArea() {
+        trilhas_js_1.trilhaSonora.tocar(areaSonoraAtual());
     }
     function heroSprite(hero, extraClass = "") {
         return "<div class='hero-sprite" + (hero.spriteCols === 12 ? " cols-12" : "") + " " + (extraClass || "") + "' data-hero-sprite='" + esc(hero.id) + "' aria-label='" + esc(hero.name) + "'></div>";
@@ -5715,31 +6019,32 @@ const saves_js_1 = require("../game/saves.js");
         return enemy ? enemySprite(enemy, "") : "<div class='flow-unknown-sprite' aria-hidden='true'>?</div>";
     }
     function formationPoint(teamIndex, index, total, boss) {
+        // Coordenadas são âncoras dos pés na arte original; todas ficam dentro do piso de combate.
         if (state.modeId === "duelo")
-            return teamIndex === 0 ? [30, 16] : [70, 16];
+            return teamIndex === 0 ? [30, 28] : [70, 28];
         if (state.modeId === "masmorra") {
-            const dungeonHeroes = [[30, 45], [30, 14]];
-            const dungeonEnemies = [[70, 45], [70, 14]];
+            const dungeonHeroes = [[30, 46], [40, 34]];
+            const dungeonEnemies = [[68, 46], [78, 34]];
             const positions = teamIndex === 0 ? dungeonHeroes : dungeonEnemies;
             return positions[Math.min(index, positions.length - 1)];
         }
         if (teamIndex === 0) {
-            const raidHeroes = [[25, 57], [44, 57], [25, 23], [44, 23]];
-            const pair = [[29, 43], [38, 26]];
-            const solo = [[32, 34]];
+            const raidHeroes = [[25, 54], [44, 54], [25, 38], [44, 38]];
+            const pair = [[29, 47], [38, 37]];
+            const solo = [[32, 42]];
             return (total >= 4 ? raidHeroes : total === 2 ? pair : solo)[Math.min(index, total >= 4 ? 3 : total === 2 ? 1 : 0)];
         }
         if (boss)
-            return state.modeId === "raid" ? [72, 29] : [65, 37];
+            return state.modeId === "raid" ? [72, 42] : [65, 40];
         if (total >= 4) {
-            const enemies = [[54, 48], [60, 36], [66, 24], [72, 12]];
+            const enemies = [[54, 50], [60, 42], [66, 34], [72, 26]];
             return enemies[Math.min(index, enemies.length - 1)];
         }
         if (total === 2) {
-            const pair = [[55, 42], [62, 27]];
+            const pair = [[55, 46], [62, 35]];
             return pair[Math.min(index, pair.length - 1)];
         }
-        return [68, 32];
+        return [68, 40];
     }
     function battleUnitMarkup(unit, teamIndex, index, total) {
         const teamClass = teamIndex === 0 ? "hero" : "enemy";
@@ -5751,11 +6056,11 @@ const saves_js_1 = require("../game/saves.js");
         const hp = Math.max(0, Math.min(100, unit.vidaMaxima ? unit.vida / unit.vidaMaxima * 100 : 0));
         const classes = "flow-battle-unit " + teamClass + (isRival ? " rival" : "") + (isBoss ? " boss" : "") +
             (unit.ehDaVez ? " is-active" : "") + (!unit.estaVivo ? " is-defeated" : "");
-        const zIndex = 5 + Math.round((100 - bottom) / 10);
+        const zIndex = 10 + Math.round((100 - bottom) / 10);
         const sprite = battleUnitSprite(unit);
         return "<div class='" + classes + "' style='--unit-left:" + left + "%;--unit-bottom:" + bottom +
             "%;--unit-scale:" + scale + ";--unit-z:" + zIndex + ";--unit-hp:" + hp +
-            "%;' data-battle-unit='" + esc(unit.id) + "' data-side='" + teamClass + "'>" +
+            "%;' data-map-left='" + left + "' data-map-bottom='" + bottom + "' data-battle-unit='" + esc(unit.id) + "' data-side='" + teamClass + "'>" +
             "<div class='unit-hud'><span class='unit-name'>" + esc(unit.nome) + "</span>" +
             "<span class='unit-health-bar' role='progressbar' aria-label='Vida de " + esc(unit.nome) + "' aria-valuemin='0' aria-valuemax='" + unit.vidaMaxima + "' aria-valuenow='" + unit.vida + "'><i></i></span></div>" +
             "<div class='unit-sprite'>" + sprite + "</div></div>";
@@ -5768,7 +6073,8 @@ const saves_js_1 = require("../game/saves.js");
             return "<div class='flow-map-cleanup-patch " + className + "'><img src='" + source + "' alt='' aria-hidden='true' draggable='false' loading='eager'></div>";
         };
         return "<div class='flow-map-cleanup' aria-hidden='true'>" +
-            patch("patch-legacy-hud") + patch("patch-static-guardian") + patch("patch-static-party") + "</div>";
+            patch("patch-legacy-hud") + patch("patch-static-party-warrior") +
+            patch("patch-static-party-assassin") + "</div>";
     }
     function battleActionMarkup(action) {
         const needsTarget = action.tipoAlvo === "inimigo" || action.tipoAlvo === "aliado";
@@ -5826,20 +6132,20 @@ const saves_js_1 = require("../game/saves.js");
         const party = engineState ? (mode.id === "duelo" ? engineState.equipes.flatMap(function (team) { return team.membros; }) : engineState.equipes[0].membros) : [];
         const partyMarkup = party.map(partyCardMarkup).join("");
         const partyColumns = Math.max(1, party.length);
-        const errorNotice = state.battleError ? "<div class='flow-battle-notice error-notice'>" + esc(state.battleError) + "</div>" :
-            (state.saveError ? "<div class='flow-battle-notice error-notice'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "");
-        return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—")) +
+        const errorNotice = state.saveError ? "<div class='flow-battle-inline-notice' role='status'>Falha ao salvar: " + esc(state.saveError) + " O save anterior foi preservado.</div>" : "";
+        const warningMarkup = engineState && engineState.avisos.length ? "<div class='flow-battle-warnings-inline'><strong>AVISOS</strong>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "";
+        const battleStatus = "<div class='flow-battle-status' aria-live='polite'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
+            "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span></div>" +
+            "<button type='button' class='flow-small-btn secondary flow-battle-menu' data-action='back-menu'>MENU</button>";
+        return header("BATALHA", "ETAPA 5 · " + esc(mode.name.toUpperCase()) + stageText + " · RODADA " + (engineState ? engineState.rodada : "—"), battleStatus) +
             "<main class='flow-body flow-body-battle'><div class='flow-wrap flow-wrap-battle'>" +
-            "<div class='flow-battle-stage'><div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + ";--arena-inverse-ratio:" + (map.height / map.width) + "'>" + image(map.image, map.name, "board-bg") + battleMapCleanupMarkup(map.id, map.image) + unitMarkup +
-            "<div class='flow-battle-top-info'><strong>" + esc(activeUnit ? "VEZ DE " + activeUnit.nome : engineState && engineState.resultado ? "COMBATE ENCERRADO" : "AGUARDANDO COMBATE") + "</strong>" +
-            "<span>RODADA " + (engineState ? engineState.rodada : "—") + " · MANA / PA PENDENTES</span><button type='button' class='flow-small-btn secondary' data-action='back-menu'>MENU</button></div>" +
-            errorNotice + (engineState && engineState.avisos.length ? "<div class='flow-battle-warnings on-board'>" + engineState.avisos.slice(0, 3).map(function (warning) { return "<p>" + esc(warning) + "</p>"; }).join("") + "</div>" : "") +
+            "<div class='flow-battle-stage'><div class='flow-battle-board' id='battle-board' data-map='" + esc(map.id) + "' style='--arena-ratio:" + (map.width / map.height) + ";--arena-inverse-ratio:" + (map.height / map.width) + "'>" + image(map.image, map.name, "board-bg") + battleMapCleanupMarkup(map.id, map.image) + "<div class='flow-battle-actors'>" + unitMarkup + "</div>" +
             "</div></div><section class='flow-battle-hud' aria-label='Painel de combate'><div class='flow-hud-main'>" +
             "<nav class='flow-command-menu' aria-label='Comandos de combate'><span class='flow-command-caption'>COMANDOS</span>" +
             battleCommandButton("attack", "ATAQUE", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) +
             battleCommandButton("actions", "AÇÕES", !engineState || !engineState.aguardandoJogador || state.battleBusy || !!engineState.resultado) + "</nav>" +
-            "<section class='flow-hud-skills'><h2 class='flow-section-title'>" + (state.battleCommand === "attack" ? "ATAQUE" : "AÇÕES E HABILIDADES") + "</h2>" + actionPanel + "</section>" +
-            "<section class='flow-hud-log'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2><div class='flow-log-scroll'>" + eventLog + "</div></section></div>" +
+            "<section class='flow-hud-skills'>" + errorNotice + "<h2 class='flow-section-title'>" + (state.battleCommand === "attack" ? "ATAQUE" : "AÇÕES E HABILIDADES") + "</h2>" + actionPanel + "</section>" +
+            "<section class='flow-hud-log'><h2 class='flow-section-title'>REGISTRO DO COMBATE</h2><div class='flow-log-scroll'>" + warningMarkup + eventLog + "</div></section></div>" +
             "<div class='flow-party-strip' style='--party-columns:" + partyColumns + "' aria-label='Personagens participantes'>" + partyMarkup + "</div></section>" +
             "</div></div></main>";
     }
@@ -5875,7 +6181,94 @@ const saves_js_1 = require("../game/saves.js");
             }
         });
     }
+    function objectPositionFactor(value, freeSpace) {
+        const token = value.toLowerCase();
+        if (token === "left" || token === "top")
+            return 0;
+        if (token === "right" || token === "bottom")
+            return 1;
+        if (token === "center")
+            return .5;
+        if (token.endsWith("%")) {
+            const percentage = Number.parseFloat(token);
+            return Number.isFinite(percentage) ? percentage / 100 : .5;
+        }
+        if (token.endsWith("px")) {
+            const pixels = Number.parseFloat(token);
+            return Number.isFinite(pixels) && freeSpace !== 0 ? pixels / freeSpace : 0;
+        }
+        return .5;
+    }
+    function clamp(value, minimum, maximum) {
+        if (maximum < minimum)
+            return (minimum + maximum) / 2;
+        return Math.min(maximum, Math.max(minimum, value));
+    }
+    function layoutBattleUnits() {
+        const board = document.getElementById("battle-board");
+        const image = board && board.querySelector("img.board-bg");
+        if (!board || !image)
+            return;
+        if (!image.complete || !image.naturalWidth || !image.naturalHeight) {
+            image.addEventListener("load", function () { window.requestAnimationFrame(layoutBattleUnits); }, { once: true });
+            return;
+        }
+        const boardRect = board.getBoundingClientRect();
+        if (!boardRect.width || !boardRect.height)
+            return;
+        const fit = window.getComputedStyle(image).objectFit;
+        const containScale = Math.min(boardRect.width / image.naturalWidth, boardRect.height / image.naturalHeight);
+        const coverScale = Math.max(boardRect.width / image.naturalWidth, boardRect.height / image.naturalHeight);
+        const scale = fit === "contain" ? containScale
+            : fit === "none" ? 1
+                : fit === "scale-down" ? Math.min(1, containScale)
+                    : Math.max(coverScale, 0);
+        const renderedWidth = fit === "fill" ? boardRect.width : image.naturalWidth * scale;
+        const renderedHeight = fit === "fill" ? boardRect.height : image.naturalHeight * scale;
+        const freeX = boardRect.width - renderedWidth;
+        const freeY = boardRect.height - renderedHeight;
+        const position = window.getComputedStyle(image).objectPosition.trim().split(/\s+/);
+        const offsetX = freeX * objectPositionFactor(position[0] || "50%", freeX);
+        const offsetY = freeY * objectPositionFactor(position[1] || position[0] || "50%", freeY);
+        const cleanup = board.querySelector(".flow-map-cleanup");
+        if (cleanup) {
+            cleanup.style.left = offsetX + "px";
+            cleanup.style.top = offsetY + "px";
+            cleanup.style.width = renderedWidth + "px";
+            cleanup.style.height = renderedHeight + "px";
+            cleanup.dataset.aligned = "true";
+        }
+        board.querySelectorAll(".flow-battle-unit[data-map-left][data-map-bottom]").forEach(function (unit) {
+            const mapLeft = Number.parseFloat(unit.dataset.mapLeft || "50");
+            const mapBottom = Number.parseFloat(unit.dataset.mapBottom || "50");
+            const sourceX = mapLeft / 100 * renderedWidth;
+            const sourceY = (100 - mapBottom) / 100 * renderedHeight;
+            const projectedLeft = (sourceX + offsetX) / boardRect.width * 100;
+            const viewY = (sourceY + offsetY) / boardRect.height * 100;
+            const projectedBottom = 100 - viewY;
+            const unitRect = unit.getBoundingClientRect();
+            const visualSafety = 24;
+            const halfWidth = (unitRect.width / 2 + visualSafety) / boardRect.width * 100;
+            const unitHeight = (unitRect.height + visualSafety) / boardRect.height * 100;
+            const bottomSafety = visualSafety / boardRect.height * 100;
+            const viewLeft = clamp(projectedLeft, halfWidth, 100 - halfWidth);
+            const viewBottom = clamp(projectedBottom, bottomSafety, 100 - unitHeight);
+            unit.style.setProperty("--unit-left", viewLeft + "%");
+            unit.style.setProperty("--unit-bottom", viewBottom + "%");
+            unit.style.setProperty("--unit-z", String(10 + Math.round((100 - viewBottom) / 10)));
+            if (Math.abs(viewLeft - projectedLeft) > .01 || Math.abs(viewBottom - projectedBottom) > .01) {
+                unit.dataset.positionClamped = "true";
+            }
+            else {
+                delete unit.dataset.positionClamped;
+            }
+        });
+    }
+    function scheduleBattleUnitLayout() {
+        window.requestAnimationFrame(layoutBattleUnits);
+    }
     function render() {
+        atualizarTrilhaDaArea();
         if (state.screen === "menu") {
             window.EldrathCombatAnimations.release(flow);
             flow.classList.remove("is-open");
@@ -5905,6 +6298,8 @@ const saves_js_1 = require("../game/saves.js");
         flow.innerHTML = markup;
         hydrateSprites(flow);
         bindSaveInputs();
+        atualizarControlesDeMusica();
+        scheduleBattleUnitLayout();
     }
     function goBack() {
         state.message = "";
@@ -5954,6 +6349,7 @@ const saves_js_1 = require("../game/saves.js");
     function beginBattle() {
         if (!isTeamValid() || !currentMap())
             return;
+        iraAtivaNaRaid = false;
         state.screen = "battle";
         state.battleState = null;
         state.battleBusy = false;
@@ -6256,7 +6652,20 @@ const saves_js_1 = require("../game/saves.js");
                 await runAnimation(heroes[i].id, false, unit.getAttribute("data-battle-unit") || undefined, opponentUnit.getAttribute("data-battle-unit") || undefined);
         }
     }
+    flow.addEventListener("input", function (event) {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || !input.matches("[data-music-volume]"))
+            return;
+        trilhas_js_1.trilhaSonora.volume = Number(input.value) / 100;
+        atualizarControlesDeMusica();
+    });
     flow.addEventListener("click", function (event) {
+        const musicButton = event.target?.closest("[data-music-toggle]");
+        if (musicButton) {
+            trilhas_js_1.trilhaSonora.alternarMudo();
+            atualizarControlesDeMusica();
+            return;
+        }
         const button = event.target?.closest("[data-action]");
         if (!button)
             return;
@@ -6395,6 +6804,7 @@ const saves_js_1 = require("../game/saves.js");
             void runTeamAnimations();
         }
     });
+    window.addEventListener("eldrath:music:state", atualizarControlesDeMusica);
     window.addEventListener("eldrath:battle:started", function (event) {
         const battleState = event.detail.state;
         state.battleState = battleState;
@@ -6412,6 +6822,7 @@ const saves_js_1 = require("../game/saves.js");
         state.saveError = event.detail.message || "O progresso não foi salvo.";
         render();
     });
+    window.addEventListener("resize", scheduleBattleUnitLayout);
     document.addEventListener("click", function (event) {
         const target = event.target;
         const play = target instanceof Element ? target.closest("#btnPlay") : null;
@@ -6458,7 +6869,7 @@ require("./navigation.js");
     const key = from ? resolveModule(from, id) : id;
     if (cache[key]) return cache[key].exports;
     const factory = factories[key];
-    if (!factory) throw new Error("MÃ³dulo TypeScript compilado nÃ£o encontrado: " + key);
+    if (!factory) throw new Error("Módulo TypeScript compilado não encontrado: " + key);
     const module = { exports: {} };
     cache[key] = module;
     factory(module, module.exports, function (request) { return load(request, key); });

@@ -1,3 +1,5 @@
+import { trilhaSonora } from "./trilhas.js";
+
 interface AmbientParticle {
   x:number; y:number; vx:number; vy:number; size:number; alpha:number; isEmber:boolean; phase:number;
 }
@@ -970,6 +972,26 @@ function requireCanvasContext(canvas:HTMLCanvasElement, label:string):CanvasRend
         audioEngine.sfxVolume = val / 100;
       });
 
+      const musicSlider = requireElement<HTMLInputElement>("musicVolSlider");
+      const musicLabel = requireElement<HTMLElement>("musicVolLabel");
+      const musicMuteToggle = requireElement<HTMLButtonElement>("musicMuteToggle");
+      const updateMusicSettings = ():void => {
+        musicSlider.value = String(Math.round(trilhaSonora.volume * 100));
+        musicLabel.textContent = musicSlider.value + "%";
+        musicMuteToggle.textContent = trilhaSonora.mudo ? "MÚSICA OFF" : "MÚSICA ON";
+        musicMuteToggle.setAttribute("aria-pressed", String(trilhaSonora.mudo));
+      };
+      musicSlider.addEventListener("input", () => {
+        trilhaSonora.volume = Number(musicSlider.value) / 100;
+        updateMusicSettings();
+      });
+      musicMuteToggle.addEventListener("click", () => {
+        trilhaSonora.alternarMudo();
+        updateMusicSettings();
+      });
+      window.addEventListener("eldrath:music:state", updateMusicSettings);
+      updateMusicSettings();
+
       requireElement<HTMLButtonElement>("btnResetSettings").addEventListener("click", () => {
         audioEngine.playClick();
         darknessLevel = 2;
@@ -982,6 +1004,9 @@ function requireCanvasContext(canvas:HTMLCanvasElement, label:string):CanvasRend
         ambientLabel.textContent = "60%";
         audioEngine.ambientVolume = 0.6;
         audioEngine.updateVolumes();
+        trilhaSonora.volume = 0.5;
+        trilhaSonora.mudo = false;
+        updateMusicSettings();
         sfxSlider.value = "75";
         sfxLabel.textContent = "75%";
         audioEngine.sfxVolume = 0.75;
@@ -999,7 +1024,7 @@ function requireCanvasContext(canvas:HTMLCanvasElement, label:string):CanvasRend
         audioEngine.muted = !audioEngine.muted;
         audioEngine.updateVolumes();
         audioStatusIcon.textContent = audioEngine.muted ? "🔇" : "🔊";
-        audioStatusText.textContent = audioEngine.muted ? "SOM: OFF" : "SOM: ON";
+        audioStatusText.textContent = audioEngine.muted ? "AMBIENTE: OFF" : "AMBIENTE: ON";
         if (!audioEngine.muted) audioEngine.playHover();
       });
     }

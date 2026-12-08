@@ -14,7 +14,7 @@ $sourceFiles = @(
     'game/balanceamento.ts', 'game/batalha.ts', 'game/cenarios.ts', 'game/efeitos.ts', 'game/saves.ts',
     'game/excecoes.ts', 'game/habilidades.ts', 'game/ia.ts', 'game/jogo.ts', 'game/personagens.ts',
     'data/game-data.ts', 'animations/types.ts', 'animations/sprite-sheet.ts', 'animations/animation-config.ts',
-    'animations/animation-controller.ts', 'ui/main-scene.ts', 'ui/game-engine.ts', 'ui/combat-animations.ts',
+    'animations/animation-controller.ts', 'ui/trilhas.ts', 'ui/main-scene.ts', 'ui/game-engine.ts', 'ui/combat-animations.ts',
     'ui/navigation.ts', 'ui/app.ts'
 )
 

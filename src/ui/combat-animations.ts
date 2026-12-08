@@ -137,6 +137,9 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
 
   function dash(source:HTMLElement, target:HTMLElement | null, duration:number):Promise<void> {
     if (!target || typeof source.animate !== "function") return Promise.resolve();
+    const stage = getStage(source, target);
+    if (!stage) return Promise.resolve();
+    const stageRect = stage.getBoundingClientRect();
     const sourceRect = source.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
     const deltaX = targetRect.left + targetRect.width / 2 - sourceRect.left - sourceRect.width / 2;
@@ -147,8 +150,15 @@ const EFFECT_METRICS:Record<string, { size:number; duration:number }> = {
     const targetRadius = Math.hypot(targetRect.width * .32, targetRect.height * .24);
     const travel = Math.min(460, Math.max(0, distance - sourceRadius - targetRadius));
     if (travel < 1) return Promise.resolve();
-    const offsetX = deltaX / distance * travel;
-    const offsetY = deltaY / distance * travel;
+    const requestedX = deltaX / distance * travel;
+    const requestedY = deltaY / distance * travel;
+    const safeInset = 12;
+    const minX = stageRect.left + safeInset - sourceRect.left;
+    const maxX = stageRect.right - safeInset - sourceRect.right;
+    const minY = stageRect.top + safeInset - sourceRect.top;
+    const maxY = stageRect.bottom - safeInset - sourceRect.bottom;
+    const offsetX = maxX < minX ? 0 : Math.min(maxX, Math.max(minX, requestedX));
+    const offsetY = maxY < minY ? 0 : Math.min(maxY, Math.max(minY, requestedY));
     const offset = "translate(" + offsetX + "px, " + offsetY + "px)";
     const movement = source.animate([
       { transform: "translate(0, 0)" },

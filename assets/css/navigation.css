@@ -38,9 +38,20 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
   border-bottom: 2px solid #624536;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
 }
+.flow-topbar-right { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: clamp(8px, 1.4vw, 20px); }
+.flow-topbar-title { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .flow-brand { color: #ffd447; font: 12px/1.55 "Press Start 2P", monospace; letter-spacing: .03em; }
 .flow-step { color: #b9a8c8; font: 8px/1.6 "Press Start 2P", monospace; margin-top: 5px; }
 .flow-topbar h1 { margin: 0; text-align: center; color: #f6dfaa; font: 11px/1.7 "Press Start 2P", monospace; }
+.flow-music-controls { min-width: 0; display: flex; align-items: center; gap: 6px; color: #ead7a6; white-space: nowrap; }
+.flow-music-toggle { border: 1px solid #70563a; padding: 5px 7px; background: linear-gradient(180deg,#302033,#17111e); color: #f4d985; font: 6px/1.25 "Press Start 2P", monospace !important; cursor: pointer; }
+.flow-music-toggle[aria-pressed="true"] { color: #b8aabe; }
+.flow-music-controls input { width: clamp(64px,7vw,100px); height: 14px; accent-color: #d7a94d; cursor: pointer; }
+.flow-music-controls output { min-width: 28px; color: #d8c6a0; font-size: 9px; }
+.flow-music-state { max-width: 74px; overflow: hidden; color: #d8c6a0; font: 6px/1.4 "Press Start 2P", monospace; text-overflow: ellipsis; }
+.flow-battle-status { min-width: 0; display: grid; gap: 2px; padding-left: 8px; border-left: 1px solid #70563a; color: #e8dcc8; font-size: 9px; line-height: 1.2; }
+.flow-battle-status strong { overflow: hidden; color: #ffdf89; font: 6px/1.4 "Press Start 2P", monospace; text-overflow: ellipsis; white-space: nowrap; }
+.flow-battle-menu { flex: 0 0 auto; }
 .flow-back, .flow-btn, .flow-small-btn {
   border: 2px solid #100a10;
   border-radius: 4px;
@@ -177,18 +188,22 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
 .flow-body-battle { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 0; }
 .flow-wrap-battle { position: relative; display: grid; grid-template-rows: minmax(0,1fr) clamp(210px,31vh,300px); gap: 0; width: 100%; height: 100%; min-height: 0; margin: 0; }
 .flow-battle-stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; container-type: size; background: #08070a; }
-.flow-battle-board { --arena-top-crop: 0%; position: relative; z-index: 0; width: min(100cqw, calc(100cqh / var(--arena-inverse-ratio, .56))); height: min(100cqh, calc(100cqw / var(--arena-ratio, 1.79))); min-width: 0; min-height: 0; overflow: hidden; isolation: isolate; border: 0; background: #08070a; }
-.flow-battle-board[data-map="covil"] { --arena-top-crop: 20%; }
-.flow-battle-board > img.board-bg { position: absolute; inset: 0; z-index: 0; display: block; width: 100%; max-width: none; height: 100%; object-fit: fill; object-position: center; transform: translateY(calc(0% - var(--arena-top-crop))); image-rendering: pixelated; }
+/* O stage recorta o viewport; o board não deve cortar as extremidades dos sprites. */
+.flow-battle-board { --arena-focus-y: 50%; position: relative; z-index: 0; width: min(100cqw, calc(100cqh / var(--arena-inverse-ratio, .56))); height: min(100cqh, calc(100cqw / var(--arena-ratio, 1.79))); min-width: 0; min-height: 0; overflow: visible; isolation: isolate; border: 0; background: #08070a; }
+.flow-battle-board[data-map="covil"] { --arena-focus-y: 70%; }
+.flow-battle-board > img.board-bg { position: absolute; inset: 0; z-index: 0; display: block; width: 100%; max-width: none; height: 100%; object-fit: fill; object-position: center; transform: none; image-rendering: pixelated; }
 .flow-battle-board::after { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(7,5,10,.04), transparent 18%, transparent 82%, rgba(7,5,10,.04)); pointer-events: none; }
-.flow-map-cleanup { position: absolute; z-index: 2; inset: 0; overflow: hidden; pointer-events: none; }
+.flow-map-cleanup { position: absolute; z-index: 2; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; visibility: hidden; }
+.flow-map-cleanup[data-aligned="true"] { visibility: visible; }
 .flow-map-cleanup-patch { position: absolute; inset: 0; clip-path: var(--cleanup-clip); }
-.flow-map-cleanup-patch img { position: absolute; inset: 0; display: block; width: 100%; max-width: none; height: 100%; object-fit: cover; object-position: center var(--arena-focus-y, 50%); image-rendering: pixelated; transform: var(--cleanup-offset, none); }
+.flow-map-cleanup-patch img { position: absolute; inset: 0; display: block; width: 100%; max-width: none; height: 100%; object-fit: fill; object-position: center; image-rendering: pixelated; transform: var(--cleanup-offset, none); }
+.flow-battle-actors { position: absolute; z-index: 10; inset: 0; overflow: visible; pointer-events: none; }
 .patch-legacy-hud { --cleanup-clip: inset(0 78.8% 83.2% 0); --cleanup-offset: translateX(-71%); }
-.patch-static-guardian { --cleanup-clip: polygon(52% 0,67% 0,66% 4%,68% 8%,66% 12%,67% 16%,64% 20%,66% 24%,63% 28%,63% 32%,60% 35%,57% 34%,55% 32%,53% 35%,51% 31%,52% 27%,50% 24%,52% 20%,50% 17%,52% 13%,50% 9%,53% 5%); --cleanup-offset: translateY(-35%); }
-.patch-static-party { --cleanup-clip: inset(72% 70.7% 0 15.3%); --cleanup-offset: translateX(-18%); }
-.flow-battle-unit { position: absolute; z-index: var(--unit-z, 4); bottom: calc(var(--unit-bottom, 12%) + var(--arena-top-crop, 0%)); left: var(--unit-left, 50%); width: clamp(82px, 6.9vw, 112px); display: flex; flex-direction: column; align-items: center; transform: translateX(-50%) scale(var(--unit-scale, 1)); transform-origin: center bottom; }
-.flow-battle-unit .unit-sprite { width: 100%; height: clamp(54px, 7.6vh, 86px); display: flex; align-items: end; justify-content: center; }
+/* Estas máscaras cobrem os sprites estáticos usando percentuais da arte original. */
+.patch-static-party-warrior { --cleanup-clip: polygon(17.2% 62.2%,18.6% 61.8%,20.1% 62.1%,21.1% 62.9%,22% 62.2%,23.3% 63.3%,23.3% 65.8%,22.5% 65.6%,21.8% 66.4%,21.5% 68.1%,21.1% 69.5%,20.7% 71.6%,20.1% 73.2%,19.4% 74.1%,18.6% 73.8%,17.9% 72.9%,17.2% 73.2%,16.5% 72.5%,16% 71.4%,16.1% 69.7%,15.9% 68.2%,15.7% 66.7%,16.4% 64.8%,16.7% 63.4%); --cleanup-offset: translateX(-18%); }
+.patch-static-party-assassin { --cleanup-clip: polygon(24.3% 62.2%,25.7% 61.8%,26.9% 62.5%,27.5% 63.8%,28.1% 64.5%,28.8% 66.1%,28.8% 67.4%,28.3% 68.9%,28.2% 70.4%,27.7% 72.3%,27.2% 73.6%,26.3% 74.2%,25.4% 73.7%,24.9% 72.8%,24.1% 72.4%,23.5% 71.6%,23% 70.3%,22.8% 68.8%,23.1% 67.3%,22.9% 66.1%,23.3% 64.7%,24% 63.7%); --cleanup-offset: translateX(-18%); }
+.flow-battle-unit { position: absolute; z-index: var(--unit-z, 0); bottom: var(--unit-bottom, 12%); left: var(--unit-left, 50%); width: clamp(82px, 6.9vw, 112px); display: flex; flex-direction: column; align-items: center; overflow: visible; pointer-events: auto; transform: translateX(-50%) scale(var(--unit-scale, 1)); transform-origin: center bottom; }
+.flow-battle-unit .unit-sprite { width: 100%; height: clamp(54px, 7.6vh, 86px); display: flex; align-items: end; justify-content: center; overflow: visible; }
 .flow-battle-unit .hero-sprite, .flow-battle-unit .enemy-sprite { width: auto; max-width: 100%; height: 100%; aspect-ratio: 1 / 1; flex: 0 0 auto; background-position: 0 0; }
 .flow-battle-unit .unit-hud { width: min(126px, 150%); margin-bottom: 2px; padding: 2px 4px; border: 1px solid rgba(218,183,109,.72); background: rgba(12,8,14,.9); color: #f4ead6; text-align: center; box-shadow: 0 2px 5px rgba(0,0,0,.5); }
 .flow-battle-unit .unit-name { display: block; overflow: hidden; color: #ffdf89; font: 6px/1.2 "Press Start 2P", monospace; text-overflow: ellipsis; white-space: nowrap; }
@@ -205,15 +220,10 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
 .flow-battle-unit.is-defeated .unit-sprite { transform: translateY(10px) scaleY(.66); transform-origin: center bottom; }
 .hero-sprite.animation-dead, .enemy-sprite.animation-dead { opacity: .22; filter: grayscale(1); }
 .flow-unknown-sprite { width: 100%; height: 100%; display: grid; place-items: center; color: #ffdf89; font-size: 52px; }
-.flow-battle-top-info { position: absolute; z-index: 14; top: clamp(6px, 1vh, 12px); right: clamp(8px, 1.2vw, 18px); display: flex; align-items: center; gap: 12px; max-width: 60%; padding: 7px 10px; border: 1px solid rgba(218,183,109,.8); background: rgba(12,8,14,.88); color: #eddfc5; box-shadow: 0 3px 12px rgba(0,0,0,.48); }
-.flow-battle-top-info strong { color: #ffdf89; font: 7px/1.35 "Press Start 2P", monospace; }
-.flow-battle-top-info span { font-size: 11px; }
-.flow-battle-top-info .flow-small-btn { padding: 5px 8px; }
-.flow-battle-notice { position: absolute; z-index: 14; left: 10px; top: 10px; max-width: min(36%, 360px); padding: 7px 10px; background: rgba(12,8,15,.94); border: 1px solid #7b5f39; color: #efd891; text-align: left; font-size: 11px; line-height: 1.35; }
-.flow-battle-notice.error-notice { color: #ffb0a0; border-color: #a34b43; }
-.flow-battle-warnings { margin-top: 12px; padding: 8px 12px; border: 1px solid #815136; background: rgba(54,23,16,.82); color: #ffd49a; font-size: 12px; line-height: 1.45; }
-.flow-battle-warnings p { margin: 4px 0; }
-.flow-battle-warnings.on-board { position: absolute; z-index: 13; top: 56px; left: 50%; transform: translateX(-50%); width: min(76%, 760px); max-height: 58px; overflow-y: auto; padding: 4px 8px; background: rgba(29,13,13,.86); font-size: 9px; }
+.flow-battle-inline-notice { flex: 0 0 auto; padding: 4px 6px; border: 1px solid #a34b43; background: rgba(12,8,15,.94); color: #ffb0a0; font-size: 9px; line-height: 1.3; }
+.flow-battle-warnings-inline { margin-bottom: 5px; padding: 4px 6px; border: 1px solid #815136; background: rgba(54,23,16,.7); color: #ffd49a; font-size: 8px; line-height: 1.25; }
+.flow-battle-warnings-inline strong { color: #f2ce72; font: 6px/1.3 "Press Start 2P", monospace; }
+.flow-battle-warnings-inline p { margin: 3px 0 0; }
 .flow-battle-hud { position: relative; z-index: 12; width: calc(100% - clamp(12px,2vw,32px)); height: 100%; min-height: 0; margin: 0 auto; display: grid; grid-template-rows: minmax(0,1fr) auto; gap: 6px; padding: 7px; border: 2px solid #70563a; background: linear-gradient(180deg, rgba(19,13,22,.96), rgba(9,7,12,.99)); box-shadow: 0 5px 18px rgba(0,0,0,.52), inset 0 1px 0 rgba(250,221,166,.1); }
 .flow-hud-main { min-height: 0; display: grid; grid-template-columns: minmax(112px,.23fr) minmax(0,1.17fr) minmax(190px,.53fr); gap: 7px; }
 .flow-command-menu { min-width: 0; display: grid; grid-template-rows: auto repeat(2,minmax(0,1fr)); align-content: stretch; gap: 4px; }
@@ -259,7 +269,7 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
 .flow-result p { margin: 0; font-size: 11px; }
 .flow-error { color: #ffb0a0; font-size: 12px; line-height: 1.5; }
 .flow-empty { padding: 28px 16px; border: 1px dashed #57435e; color: #b7a7be; text-align: center; font-size: 13px; line-height: 1.55; }
-.effect-slash, .effect-fireball, .effect-heal, .effect-impact, .effect-arcane, .effect-ice, .effect-poison-projectile, .effect-bleed, .effect-stun, .effect-holy-projectile, .effect-poison, .effect-holy, .effect-ward, .effect-battlecry, .effect-spin, .effect-meteor { position: absolute; z-index: 8; pointer-events: none; }
+.effect-slash, .effect-fireball, .effect-heal, .effect-impact, .effect-arcane, .effect-ice, .effect-poison-projectile, .effect-bleed, .effect-stun, .effect-holy-projectile, .effect-poison, .effect-holy, .effect-ward, .effect-battlecry, .effect-spin, .effect-meteor { position: absolute; z-index: 30; pointer-events: none; }
 .effect-slash { width: 54px; height: 54px; border: 4px solid #fff1c0; border-left-color: transparent; border-bottom-color: #d65333; border-radius: 50%; filter: drop-shadow(0 0 7px #ff9e47); animation: slashFlash .42s ease-out forwards; }
 .effect-fireball { width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff8c4 0 12%, #ffd34a 22%, #ff6d25 58%, #ae2818 78%); box-shadow: 0 0 13px #ff6d25, 0 0 28px rgba(255,100,30,.9); }
 .effect-arcane { width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff 0 8%, #dfb7ff 18%, #9d4bff 46%, #4a147e 78%); box-shadow: 0 0 12px #be74ff, 0 0 26px rgba(152,67,255,.85); }
@@ -295,6 +305,14 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
 @media (max-width: 650px) {
   .flow-topbar { grid-template-columns: auto 1fr; gap: 10px; padding: 10px; }
   .flow-topbar h1 { display: none; }
+  .flow-topbar-right { grid-column: 1 / -1; justify-content: space-between; gap: 8px; }
+  .flow-topbar-title { flex: 1 1 auto; justify-content: flex-start; gap: 6px; }
+  .flow-battle-status { max-width: 42vw; padding-left: 5px; font-size: 8px; }
+  .flow-battle-status strong { font-size: 5px; }
+  .flow-music-controls { gap: 4px; }
+  .flow-music-controls input { width: 72px; }
+  .flow-music-toggle { padding: 4px 5px; font-size: 5px !important; }
+  .flow-music-state { display: none; }
   .flow-brand { font-size: 9px; }
   .flow-step { font-size: 6px; }
   .flow-back, .flow-btn, .flow-small-btn { font-size: 7px !important; }
@@ -312,8 +330,6 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
   .flow-battle-hud { grid-template-rows: minmax(0,1fr) auto; }
   .flow-hud-main { grid-template-columns: minmax(82px,.25fr) minmax(0,1fr); }
   .flow-hud-log { display: none; }
-  .flow-battle-top-info { max-width: 70%; gap: 5px; padding: 5px; }
-  .flow-battle-top-info span { display: none; }
   .flow-action-card { grid-template-columns: minmax(0,1fr) auto; }
   .flow-action-card > div:first-child { grid-column: 1 / -1; }
   .flow-target-label { grid-column: 1; }
@@ -407,18 +423,10 @@ html, body { width: 100%; height: 100%; min-height: 100dvh; overflow: hidden; }
   font-size: 7px !important;
 }
 
-/* O container do cenário ocupa o espaço inteiro acima do HUD; a arte mantém
-   sua proporção e é recortada pelo viewport em vez de ser deformada. */
+/* A posição das unidades é recalculada sobre o recorte real da arte. */
 .flow-battle-stage { display: block; width: 100%; }
-.flow-battle-board {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-}
-.flow-battle-board[data-map="covil"] { --arena-focus-y: 70%; }
+.flow-battle-board { width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .flow-battle-board > img.board-bg {
-  transform: none;
   object-fit: cover;
   object-position: center var(--arena-focus-y, 50%);
 }
