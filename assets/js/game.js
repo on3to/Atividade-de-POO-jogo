@@ -3705,7 +3705,7 @@ function idleClip(row, columns) {
 }
 const MONSTER_SHEETS = {
     // Nas folhas de Eldrath e do Guardião a arte das linhas 4 e 7 fica alguns pixels abaixo da grade uniforme
-    // (724 px / 9): o deslocamento fracionário evita que os pés do cavaleiro da linha 3 apareçam.
+    // (724 px / 9): o deslocamento fracionário evita que a arte da linha 3 vaze no topo do recorte.
     eldrath: { idleRow: 7.01, attackRow: 4.06, deathRow: 8, artFaces: "right" },
     guardiao: { idleRow: 0, attackRow: 4.06, deathRow: 8, artFaces: null },
     aranha: { idleRow: 0, attackRow: 7, deathRow: 8, artFaces: null },

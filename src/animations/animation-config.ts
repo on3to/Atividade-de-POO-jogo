@@ -19,7 +19,7 @@ function idleClip(row:number, columns:number):AnimationClip {
 }
 
 // Folhas 6x9 dos monstros não seguem as 8 direções dos heróis: cada linha é uma ação.
-// A linha 3 da folha de Eldrath traz outro personagem e nunca deve ser usada.
+// A linha 3 de eldrath.png repete a vista de costas da linha 2 (antes trazia outro personagem) e não é usada.
 interface MonsterSheet {
   idleRow:number;
   attackRow:number;
@@ -30,7 +30,7 @@ interface MonsterSheet {
 
 const MONSTER_SHEETS:Record<string, MonsterSheet> = {
   // Nas folhas de Eldrath e do Guardião a arte das linhas 4 e 7 fica alguns pixels abaixo da grade uniforme
-  // (724 px / 9): o deslocamento fracionário evita que os pés do cavaleiro da linha 3 apareçam.
+  // (724 px / 9): o deslocamento fracionário evita que a arte da linha 3 vaze no topo do recorte.
   eldrath: { idleRow: 7.01, attackRow: 4.06, deathRow: 8, artFaces: "right" },
   guardiao: { idleRow: 0, attackRow: 4.06, deathRow: 8, artFaces: null },
   aranha: { idleRow: 0, attackRow: 7, deathRow: 8, artFaces: null },
